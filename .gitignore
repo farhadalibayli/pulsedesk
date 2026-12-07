@@ -1,0 +1,21 @@
+# dependencies
+/node_modules
+
+# Next.js build output
+/.next/
+/out/
+
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
+
+# logs and local env files
+npm-debug.log*
+.env*.local
+
+# OS / editor
+.DS_Store
+Thumbs.db
+
+# Git Bash crash dumps (Windows)
+*.stackdump

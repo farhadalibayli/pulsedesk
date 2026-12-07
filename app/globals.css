@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens.
+ * Every colour in the app comes from this list, so the whole look can be
+ * adjusted here. Tailwind turns each `--color-x` into classes such as
+ * `bg-x`, `text-x` and `border-x`.
+ */
+@theme {
+  --color-bg: #0a0c0f;        /* page background */
+  --color-panel: #0f1216;     /* cards, bars */
+  --color-panel-2: #151a20;   /* hover / raised */
+  --color-line: #20262e;      /* borders and dividers */
+  --color-line-strong: #2c333d;
+  --color-text: #d5dae1;      /* main text */
+  --color-muted: #8a93a0;     /* labels */
+  --color-faint: #5a636f;     /* hints, units */
+  --color-accent: #4f8cff;    /* interactive / selected */
+
+  --color-ok: #3fb68b;        /* healthy */
+  --color-warn: #e0a43a;      /* degraded */
+  --color-crit: #ef5350;      /* down */
+
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+html,
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+
+body {
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Numbers that update every second should not jiggle sideways. */
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Thin, dark scrollbars to match the theme. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+
+/* Visible keyboard focus everywhere (accessibility). */
+:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 1px;
+}
