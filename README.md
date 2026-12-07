@@ -4,6 +4,22 @@ Real-time anomaly monitor for live casino tables (roulette, blackjack,
 baccarat). All telemetry is **simulated in the browser**: there is no backend,
 so the app builds to a static site.
 
+**Live demo:** https://farhadalibayli.github.io/pulsedesk/
+
+> Simulated data only. PulseDesk is a portfolio project and is not connected
+> to any real casino, studio or operator system.
+
+Built by Farhad Alibayli.
+
+## Screens
+
+| | |
+| --- | --- |
+| **Live Floor**: every table's health, every second ![Live Floor](docs/screenshots/live-floor.png) | **Table Detail**: 15 min per metric with adaptive normal band ![Table Detail](docs/screenshots/table-detail.png) |
+| **Incident Inbox**: anomalies grouped into incidents, with workflow ![Incident Inbox](docs/screenshots/incident-inbox.png) | **Detector Tuning**: settings, profiles, evaluation, trade-off chart ![Detector Tuning](docs/screenshots/detector-tuning.png) |
+| **Replay Lab**: inject faults, compare detection methods ![Replay Lab](docs/screenshots/replay-lab.png) | **Outage Forecast**: risk per table and studio, with an honest backtest ![Outage Forecast](docs/screenshots/outage-forecast.png) |
+| **About**: what it is and how it works ![About](docs/screenshots/about.png) | |
+
 ## Run it
 
 ```bash
@@ -44,7 +60,10 @@ components/*  React UI (Live Floor, Table Detail, top bar, ...)
 | `lib/detect/` | Adaptive anomaly detection: baselines, scoring, events, hard limits, self-test |
 | `lib/incidents/` | Groups anomaly events into incidents: grouping, severity/impact, summaries, lifecycle, localStorage |
 | `lib/telemetry/` | Browser-side store, React provider/hooks (telemetry, incidents, profiles) |
-| `lib/lab/` | Detector Tuning evaluation and Replay Lab: scenarios, replay, report, their own Web Worker |
+| `lib/lab/` | Detector Tuning evaluation, Replay Lab and forecast backtest jobs: scenarios, replay, report, their own Web Worker |
+| `lib/forecast/` | Outage Forecast: formula and weights (`config.ts`), model, backtest |
+| `docs/screenshots/` | README screenshots |
+| `.github/workflows/` | Build and deploy to GitHub Pages |
 | `components/` | UI building blocks |
 | `app/` | One folder per screen (Next.js App Router) |
 
@@ -99,8 +118,9 @@ Hard limits (safety net):
 ### Self-test
 
 ```bash
-npm run selftest                         # seed 42, 1 simulated hour
+npm run selftest                         # seed 42, 1 simulated hour (+ 6 h forecast backtest)
 npm run selftest -- --seed 7 --hours 4   # other runs
+npm run backtest                         # forecast backtest only (seed 42, 6 h)
 ```
 
 It runs the simulator and detector together in Node and compares fixed
@@ -231,9 +251,68 @@ Sample results (default settings):
 **Export report** downloads a Markdown summary (`lib/lab/report.ts`): faults,
 time-to-detect table, incidents, timeline and method notes.
 
+### Outage Forecast (screen `/forecast`, `lib/forecast/`)
+
+For each healthy table: the chance it becomes degraded or down in the next 5,
+15 and 30 minutes; for each studio: the chance at least one of its tables
+does. Ranked list, studio heatmap, and a reason per table built from the
+numbers (e.g. *"Latency up 42% in 10 min and 2 anomalies in the last 15 min:
+2.4x the normal rate."*).
+
+The model is a simple hazard formula, no machine learning (all weights in
+`lib/forecast/config.ts`):
+
+```
+multiplier = exp(w1*x1 + ... + w8*x8)          (max 8x)
+rate       = normal rate x multiplier          (normal rate learned from the floor)
+P(H min)   = 1 - exp(-rate x H)
+studio     = 1 - product of (1 - P(table))
+```
+
+Warning signs (x): anomalies in the last 15 min, latency rise over 10 min,
+errors above normal, drop in bets per player, a metric recently unusual,
+incident on the table or studio-wide incident in the last 30 min, and traffic
+(time of day) against table capacity. Weights are set by hand, not fitted.
+
+**Backtest** (`backtest.ts`, also on the screen): simulator + detector +
+incident engine for 6 h on seed 42, forecast every 30 s, compared with the
+simulator's log of injected faults. A warning = risk turns "high" (2x the
+normal rate) on a healthy table.
+
+| Horizon | Faults warned | Avg lead | False warnings | Hit rate vs chance | Lift |
+| --- | --- | --- | --- | --- | --- |
+| 5 min | 75 / 197 (38%) | 4.3 min | 90% | 11% vs 14% | 0.76 |
+| 15 min | 113 / 197 (57%) | 12.1 min | 68% | 31% vs 38% | 0.81 |
+| 30 min | 144 / 197 (73%) | 23.4 min | 42% | 55% vs 63% | 0.87 |
+
+**Honest verdict: weak.** A high-risk warning is followed by a fault *less*
+often than a random healthy moment is (lift below 1; seed 7 gives about 1.0).
+The reason is the simulator: faults start at random (every table has the same
+small chance every second, with no build-up), so nothing in the data can
+predict them, and tables that just had a problem are flagged although they are
+no more likely to break again. Checked sign by sign: none of the eight signs
+has a lift above about 1.05. Real stream failures often build up (latency
+creep, error trickles); the forecast machinery and this backtest are ready to
+be judged on such data, but on this simulator the forecast should be read as
+a watch list of recently troubled tables, not a prediction.
+
+### About (screen `/about`)
+
+What PulseDesk is, the problem, how detection and grouping work, the key
+self-test numbers and the tech stack. The top bar shows a **Simulated data**
+label on every screen.
+
 ### Using real data later
 
 Write a class with the same six methods as `TelemetrySource`
 (`lib/sim/types.ts`), for example one that reads a WebSocket, and change the
 single `new WorkerTelemetrySource()` line in
 `lib/telemetry/TelemetryProvider.tsx`.
+
+## Deploy (GitHub Pages)
+
+`.github/workflows/deploy.yml` builds and publishes the site on every push to
+`main`. The site is served from a sub-folder (`/pulsedesk/`), so the workflow
+sets `PAGES_BASE_PATH=/pulsedesk`; local builds leave it empty and work at the
+root of any static host. In the repository: Settings -> Pages -> Source:
+**GitHub Actions** (one time).

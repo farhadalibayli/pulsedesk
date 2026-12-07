@@ -1,15 +1,6 @@
-import { PlaceholderPage } from "@/components/PlaceholderPage";
+import { OutageForecast } from "@/components/OutageForecast";
 
+/** Outage Forecast screen: risk per table and studio for the next 5 / 15 / 30 min. */
 export default function OutageForecastPage() {
-  return (
-    <PlaceholderPage
-      title="Outage Forecast"
-      description="Estimate which tables are likely to fail in the next minutes."
-      planned={[
-        "Short-horizon risk score per table and per studio",
-        "Leading indicators: latency drift, rising error rate, player drop-off",
-        "Ranked watch list for the shift supervisor",
-      ]}
-    />
-  );
+  return <OutageForecast />;
 }

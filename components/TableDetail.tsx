@@ -261,7 +261,7 @@ const PEER_ROWS: {
   { label: "Round time", get: (t, i) => t.samples[i].roundDurationSec, format: METRICS.roundDurationSec.format, direction: 1 },
   { label: "Bets / min", get: (t, i) => t.samples[i].betsPerMinute, format: (v) => Math.round(v).toLocaleString("en-US"), direction: -1 },
   { label: "Bets / player", get: (t, i) => perPlayer(t.samples[i]), format: (v) => v.toFixed(2), direction: -1 },
-  { label: "Errors / 10 s", get: (t, i) => t.frames[i].metrics.errorCount.value, format: (v) => v.toFixed(1), direction: 1, minMeaningful: 1 },
+  { label: "Errors / 10 s", get: (t, i) => t.frames[i].metrics.errorCount.value, format: (v) => v.toFixed(1), direction: 1, minMeaningful: 3 },
   { label: "Players", get: (t, i) => t.samples[i].activePlayers, format: (v) => Math.round(v).toLocaleString("en-US"), direction: 0 },
 ];
 
@@ -311,7 +311,12 @@ function PeerComparison({ table, peers }: { table: TableHistory; peers: TableHis
                 <td className="num px-3 py-1.5 text-right">{mine === null ? "–" : row.format(mine)}</td>
                 <td className="num px-3 py-1.5 text-right text-muted">{peerAvg === null ? "–" : row.format(peerAvg)}</td>
                 <td className={`num px-3 py-1.5 text-right ${tone}`}>
-                  {diff === null ? "–" : `${diff >= 0 ? "+" : ""}${Math.round(diff * 100)}%`}
+                  {/* Tiny values: show the plain difference ("+1.5") instead of a misleading percentage. */}
+                  {mine === null || peerAvg === null
+                    ? "–"
+                    : !meaningful || diff === null
+                      ? `${mine - peerAvg >= 0 ? "+" : ""}${row.format(mine - peerAvg)}`
+                      : `${diff >= 0 ? "+" : ""}${Math.round(diff * 100)}%`}
                 </td>
               </tr>
             );

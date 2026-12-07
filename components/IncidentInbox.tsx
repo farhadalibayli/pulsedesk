@@ -129,7 +129,7 @@ function InboxContent() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* ---- Header + filters ---- */}
-      <div className="flex flex-col gap-3 border-b border-line px-4 py-3">
+      <div className="flex flex-col gap-3 border-b border-line px-4 pb-3 pt-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
             <h1 className="text-[16px] font-semibold tracking-tight">Incident Inbox</h1>
@@ -228,6 +228,8 @@ function FilterRow({
       <label className="flex items-center gap-2">
         <span className="text-[10px] uppercase tracking-wider text-faint">Search</span>
         <input
+          name="incident-search"
+          aria-label="Search incidents"
           type="search"
           value={filters.query}
           onChange={(e) => onChange({ ...filters, query: e.target.value })}
@@ -325,12 +327,13 @@ function IncidentRow({ inc, now, selected, onSelect }: { inc: Incident; now: num
           </span>
         </span>
         <span className="truncate text-[13px] text-text">{inc.title}</span>
-        <span className="num flex gap-2 text-[11px] text-faint">
-          <span>{stamp(inc.startedTs)}</span>·<span>{span}</span>·
-          <span>~{inc.playersAffected.toLocaleString("en-US")} players</span>
+        {/* One line only: the assignee is cut short with "…" when space runs out. */}
+        <span className="num flex min-w-0 gap-2 overflow-hidden whitespace-nowrap text-[11px] text-faint">
+          <span className="shrink-0">{stamp(inc.startedTs)}</span>·<span className="shrink-0">{span}</span>·
+          <span className="shrink-0">~{inc.playersAffected.toLocaleString("en-US")} players</span>
           {inc.assignee && (
             <>
-              ·<span className="truncate text-muted">{inc.assignee}</span>
+              ·<span className="min-w-[5ch] truncate text-muted">{inc.assignee}</span>
             </>
           )}
         </span>
@@ -377,7 +380,7 @@ function IncidentDetail({
   const stats: [string, string][] = [
     ["Started", stamp(inc.startedTs)],
     ["Last updated", stamp(inc.updatedTs)],
-    ["Resolved", inc.resolvedTs ? `${stamp(inc.resolvedTs)} (${inc.resolvedBy})` : "—"],
+    [inc.resolvedBy ? `Resolved (${inc.resolvedBy})` : "Resolved", inc.resolvedTs ? stamp(inc.resolvedTs) : "—"],
     ["Duration", `${formatSpan(end - inc.startedTs + 1000)}${ongoing ? " so far" : ""}`],
     ["Players affected", `~${inc.playersAffected.toLocaleString("en-US")}`],
     ["Impact", `${Math.round(inc.impact).toLocaleString("en-US")} player-min`],
@@ -475,6 +478,8 @@ function Actions({ inc, onAct }: { inc: Incident; onAct: Act }) {
       <label className="flex items-center gap-1.5 text-[12px] text-muted">
         Assign
         <select
+          name="assignee"
+          aria-label="Assignee"
           value={inc.assignee ?? ""}
           onChange={(e) => e.target.value && onAct({ type: "assign", assignee: e.target.value })}
           className="h-7 rounded-sm border border-line-strong bg-panel-2 px-1.5 text-[12px] text-text"
@@ -497,6 +502,7 @@ function Actions({ inc, onAct }: { inc: Incident; onAct: Act }) {
         }}
       >
         <input
+          name="note"
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder="Add a note (e.g. 'Encoder restarted')"

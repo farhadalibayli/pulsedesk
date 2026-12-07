@@ -17,7 +17,7 @@ import { useEffect, useRef, useState } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import type { MetricMeta } from "@/lib/detect/metrics";
-import { formatTime } from "@/lib/format";
+import { formatTime, TIME_AXIS } from "@/lib/format";
 
 /** An anomaly event in chart coordinates (seconds). */
 export interface ChartEvent {
@@ -98,7 +98,7 @@ export function TimeSeriesChart(props: TimeSeriesChartProps) {
         {
           ...axisStyle,
           size: 22,
-          values: (_u, splits) => splits.map((v) => formatTime(v * 1000).slice(0, 5)),
+          ...TIME_AXIS,
         },
         { ...axisStyle, size: 46, values: (_u, splits) => splits.map((v) => latest.current.meta.axis(v)) },
       ],

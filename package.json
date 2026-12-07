@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "npx serve@latest out",
     "typecheck": "tsc --noEmit",
-    "selftest": "tsx lib/detect/selftest.ts"
+    "selftest": "tsx lib/detect/selftest.ts",
+    "backtest": "tsx lib/forecast/backtest-cli.ts"
   },
   "dependencies": {
     "next": "^15.5.29",

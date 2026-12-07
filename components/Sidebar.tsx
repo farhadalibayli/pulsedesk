@@ -5,7 +5,7 @@
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { NAV_ITEMS } from "./nav";
+import { ABOUT_ITEM, NAV_ITEMS } from "./nav";
 
 export function Sidebar() {
   const pathname = usePathname();
@@ -37,6 +37,23 @@ export function Sidebar() {
             </li>
           );
         })}
+      </ul>
+
+      <ul className="mt-3 flex flex-col gap-px border-t border-line px-2 pt-3">
+        <li>
+          <Link
+            href={ABOUT_ITEM.href}
+            aria-current={isActive(ABOUT_ITEM.href) ? "page" : undefined}
+            className={`flex items-center gap-2.5 rounded-sm px-2 py-1.5 transition-colors ${
+              isActive(ABOUT_ITEM.href)
+                ? "bg-panel-2 text-text shadow-[inset_2px_0_0_var(--color-accent)]"
+                : "text-muted hover:bg-panel-2/60 hover:text-text"
+            }`}
+          >
+            <span className={isActive(ABOUT_ITEM.href) ? "text-accent" : "text-faint"}>{ABOUT_ITEM.icon}</span>
+            {ABOUT_ITEM.label}
+          </Link>
+        </li>
       </ul>
 
       <div className="mt-auto border-t border-line px-3 py-3 text-[11px] leading-relaxed text-faint">

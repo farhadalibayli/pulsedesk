@@ -7,12 +7,16 @@
  * One shared worker for the whole app, created on first use. Requests are
  * answered in order; progress messages are forwarded to the caller.
  */
+import type { BacktestResult } from "@/lib/forecast/backtest";
 import type { EvaluateResult } from "./evaluateJob";
-import type { EvaluateRequest, LabReply, LabRequest, ReplayRequest } from "./protocol";
+import type { BacktestRequest, EvaluateRequest, LabReply, LabRequest, ReplayRequest } from "./protocol";
 import type { ReplayResult } from "./replay";
 
+/** Anything the worker can answer with. */
+type LabResult = EvaluateResult | ReplayResult | BacktestResult;
+
 type Pending = {
-  resolve: (value: EvaluateResult | ReplayResult) => void;
+  resolve: (value: LabResult) => void;
   reject: (err: Error) => void;
   onProgress?: (fraction: number) => void;
 };
@@ -30,7 +34,12 @@ class LabClient {
     return this.call({ kind: "replay", ...request }) as Promise<ReplayResult>;
   }
 
-  private call(request: LabRequest, onProgress?: (f: number) => void): Promise<EvaluateResult | ReplayResult> {
+  /** Outage Forecast backtest (several simulated hours; reports progress). */
+  backtest(request: Omit<BacktestRequest, "kind">, onProgress?: (f: number) => void): Promise<BacktestResult> {
+    return this.call({ kind: "backtest", ...request }, onProgress) as Promise<BacktestResult>;
+  }
+
+  private call(request: LabRequest, onProgress?: (f: number) => void): Promise<LabResult> {
     const worker = this.ensureWorker();
     const id = this.nextId++;
     return new Promise((resolve, reject) => {

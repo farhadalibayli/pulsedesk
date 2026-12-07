@@ -1,5 +1,6 @@
 /**
- * The six screens of the app, in sidebar order, with their line icons.
+ * The six monitoring screens of the app, in sidebar order, plus the About
+ * page (shown apart, below them), with their line icons.
  * Icons are hand-drawn 16x16 SVG strokes so there is no icon-library
  * dependency and they inherit the text colour.
  */
@@ -8,7 +9,7 @@ import type { ReactNode } from "react";
 export interface NavItem {
   href: string;
   label: string;
-  /** One-line description shown on placeholder pages. */
+  /** One-line description of the screen (for reference; not shown in the UI). */
   description: string;
   icon: ReactNode;
 }
@@ -100,3 +101,17 @@ export const NAV_ITEMS: NavItem[] = [
     ),
   },
 ];
+
+/** The About page, listed separately at the bottom of the sidebar. */
+export const ABOUT_ITEM: NavItem = {
+  href: "/about",
+  label: "About",
+  description: "What PulseDesk is and how it works.",
+  icon: svg(
+    <>
+      <circle cx="8" cy="8" r="6.5" />
+      <line x1="8" y1="7" x2="8" y2="11.5" />
+      <circle cx="8" cy="4.8" r="0.4" fill="currentColor" />
+    </>,
+  ),
+};

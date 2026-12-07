@@ -282,6 +282,7 @@ function SliderCell(props: {
         <span className="text-[10px] leading-tight text-faint">{props.sub}</span>
       </div>
       <input
+        name={props.label}
         type="range"
         aria-label={props.label}
         min={props.min}
@@ -308,6 +309,7 @@ function MiniSlider(props: {
     <label className="flex items-center gap-2 text-[10px] text-faint">
       <span className="w-10">{props.prefix}</span>
       <input
+        name={props.label}
         type="range"
         aria-label={props.label}
         min={props.min}
@@ -397,6 +399,7 @@ function ProfileBar({
           }}
         >
           <input
+            name="profile-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder={`Profile name, e.g. "Strict ${gameLabel(game).toLowerCase()}"`}

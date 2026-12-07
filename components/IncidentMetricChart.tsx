@@ -20,7 +20,7 @@ import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import type { MetricMeta } from "@/lib/detect/metrics";
 import type { MetricKey } from "@/lib/detect/types";
-import { formatTime } from "@/lib/format";
+import { formatTime, TIME_AXIS } from "@/lib/format";
 import type { TelemetryStore } from "@/lib/telemetry/store";
 
 const AXIS_COLOR = "#5a636f";
@@ -161,7 +161,7 @@ export function IncidentMetricChart(props: Props) {
           y: { range: (_u, _min, max) => [0, Math.max((max ?? 0) * 1.15, 1)] },
         },
         axes: [
-          { ...axisStyle, size: 20, values: (_u, splits) => splits.map((v) => formatTime(v * 1000).slice(0, 5)) },
+          { ...axisStyle, size: 20, ...TIME_AXIS },
           { ...axisStyle, size: 42, values: (_u, splits) => splits.map((v) => latest.current.meta.axis(v)) },
         ],
         series,

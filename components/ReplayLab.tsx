@@ -239,6 +239,7 @@ function ScenarioBuilder({
           <label className="flex min-w-0 flex-1 flex-col gap-1 text-[10px] uppercase tracking-wider text-faint">
             Name
             <input
+              name="scenario-name"
               value={draft.name}
               onChange={(e) => onChange({ ...draft, name: e.target.value })}
               maxLength={60}
@@ -248,6 +249,7 @@ function ScenarioBuilder({
           <label className="flex w-20 flex-col gap-1 text-[10px] uppercase tracking-wider text-faint" title="Same seed = same background noise, so replays are repeatable">
             Seed
             <input
+              name="scenario-seed"
               type="number"
               min={1}
               value={draft.seed}
@@ -317,6 +319,7 @@ function FaultEditor({
       </div>
       <div className="grid grid-cols-2 gap-2">
         <select
+          name="fault-target"
           aria-label="Target"
           value={targetValue}
           onChange={(e) => {
@@ -344,6 +347,7 @@ function FaultEditor({
           ))}
         </select>
         <select
+          name="fault-type"
           aria-label="Fault type"
           value={fault.kind}
           onChange={(e) => {
@@ -401,6 +405,8 @@ function RangeRow(props: { label: string; value: number; min: number; max: numbe
     <label className="grid grid-cols-[58px_minmax(0,1fr)_118px] items-center gap-2 text-[11px] text-faint">
       {props.label}
       <input
+        name={props.label}
+        aria-label={props.label}
         type="range"
         min={props.min}
         max={props.max}
@@ -513,6 +519,7 @@ function Playback({ result, profileNames }: { result: ReplayResult; profileNames
               ))}
             </div>
             <input
+              name="timeline"
               type="range"
               aria-label="Timeline"
               min={0}

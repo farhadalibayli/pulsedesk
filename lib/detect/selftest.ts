@@ -25,6 +25,13 @@
  *                     detector caught (3+ needed to count as studio-wide)
  *                     grouped into ONE studio incident? Also counts studio
  *                     incidents that do not match any studio-wide fault.
+ *
+ * Outage forecast (lib/forecast)
+ * ------------------------------
+ * Finally a separate, longer run (same seed, 6 simulated hours) backtests
+ * the Outage Forecast: do high-risk warnings come before real faults, how
+ * early, how many are false, and is that any better than chance?
+ * (Also on its own: npm run backtest.)
  */
 import { EVAL_CONFIG, runEvaluation, scoreEpisodes, type StatusView } from "./evaluate";
 import { defaultSettings } from "./settings";
@@ -32,6 +39,8 @@ import type { AnomalyEvent } from "./types";
 import { IncidentEngine } from "@/lib/incidents/engine";
 import { INCIDENT_CONFIG } from "@/lib/incidents/config";
 import { TABLES_BY_ID } from "@/lib/sim/roster";
+import { runForecastBacktest } from "@/lib/forecast/backtest";
+import { formatBacktest } from "@/lib/forecast/backtestText";
 
 // ---- Settings -----------------------------------------------------------------
 const args = process.argv.slice(2);
@@ -185,4 +194,8 @@ for (const line of faultLines) console.log(line);
 for (const inc of unmatchedStudio) {
   console.log(`  ${inc.id}: studio incident without a studio-wide fault (${inc.tables.length} tables, coincident faults?)`);
 }
+console.log("");
+
+// ---- Outage forecast backtest ----------------------------------------------------------
+console.log(formatBacktest(runForecastBacktest({ seed: SEED })));
 console.log("");

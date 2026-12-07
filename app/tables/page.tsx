@@ -1,11 +1,18 @@
+"use client";
+
 /**
  * Table Detail index: reached from the sidebar without a table selected.
- * Lists every table, grouped by studio, so one can be picked.
+ * Lists every table, grouped by studio, with its live status, so one can be
+ * picked.
  */
 import Link from "next/link";
+import { StatusBadge } from "@/components/StatusBadge";
 import { gameLabel, STUDIOS, studioLabel, TABLES } from "@/lib/sim/roster";
+import { useTelemetry } from "@/lib/telemetry/TelemetryProvider";
 
 export default function TablesIndexPage() {
+  // Re-renders every second with the store, so statuses stay live.
+  const { store } = useTelemetry();
   return (
     <div className="flex flex-col gap-4 p-4">
       <div>
@@ -24,7 +31,11 @@ export default function TablesIndexPage() {
                 <li key={t.id} className="border-b border-line last:border-b-0">
                   <Link href={`/tables/${t.id}`} className="flex items-center justify-between px-3 py-2 hover:bg-panel-2">
                     <span className="text-[13px] text-text">{t.name}</span>
-                    <span className="text-[11px] text-faint">{gameLabel(t.game)}</span>
+                    <span className="flex items-center gap-3">
+                      <span className="text-[11px] text-faint">{gameLabel(t.game)}</span>
+                      {/* No badge until the first data arrives (also keeps the pre-rendered HTML stable). */}
+                      {store.getTable(t.id)?.current && <StatusBadge status={store.getTable(t.id)!.current!.status} />}
+                    </span>
                   </Link>
                 </li>
               ))}

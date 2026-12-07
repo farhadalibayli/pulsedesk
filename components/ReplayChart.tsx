@@ -83,7 +83,7 @@ export function ReplayChart(props: Props) {
       {
         width: el.clientWidth,
         height,
-        padding: [14, 12, 0, 0],
+        padding: [14, 20, 0, 0], // right: room for the last time label
         legend: { show: false },
         cursor: { show: false },
         select: { show: false, left: 0, top: 0, width: 0, height: 0 },

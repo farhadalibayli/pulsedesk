@@ -4,6 +4,18 @@
  */
 
 /** "14:05:09" in local time, 24-hour clock. */
+/**
+ * Time-axis settings shared by the time charts (uPlot): ticks only on round
+ * steps (10 s ... 1 h) at least 80 px apart, labelled "HH:MM" when the step
+ * is whole minutes and "HH:MM:SS" otherwise (so labels never repeat).
+ */
+export const TIME_AXIS = {
+  space: 80,
+  incrs: [10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600],
+  values: (_u: unknown, splits: number[], _axisIdx: number, _space: number, incr: number) =>
+    splits.map((v) => formatTime(v * 1000).slice(0, incr % 60 === 0 ? 5 : 8)),
+};
+
 export function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString(undefined, {
     hour: "2-digit",
