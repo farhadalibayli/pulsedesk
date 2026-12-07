@@ -14,6 +14,8 @@ const nextConfig: NextConfig = {
   // Tell Next.js this folder is the project root (there is an unrelated
   // package-lock.json higher up in the user folder that would confuse it).
   outputFileTracingRoot: __dirname,
+  // Hide the small Next.js badge that appears in development mode.
+  devIndicators: false,
 };
 
 export default nextConfig;

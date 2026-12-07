@@ -1,22 +1,26 @@
 /**
- * Simulator Web Worker.
+ * Simulator + detector Web Worker.
  *
- * Runs the SimulationEngine on its own thread so the page never stutters,
- * and posts one batch of 24 samples (one per table) every second.
+ * Runs on its own thread so the page never stutters. Every second it:
+ *   1. asks the SimulationEngine for one sample per table,
+ *   2. passes them through the AnomalyDetector (scores, baselines, events),
+ *   3. posts the result to the page.
  *
  * Lifecycle:
- *   page sends "start"  -> worker generates 15 minutes of history instantly
- *                          (so charts are full from the first frame), then
- *                          starts ticking once per second
+ *   page sends "start"  -> worker simulates and analyses the last 15 minutes
+ *                          instantly (so charts and baselines are ready from
+ *                          the first frame), then ticks once per second
  *   page sends "pause"  -> ticking stops
  *   page sends "resume" -> ticking continues from the current time
  */
+import { AnomalyDetector } from "@/lib/detect/detector";
+import type { AnomalyEvent, TableFrame } from "@/lib/detect/types";
 import { SimulationEngine } from "./engine";
 import { SIM_CONFIG } from "./profiles";
 import type { MainToWorker, WorkerToMain } from "./protocol";
-import type { TelemetrySample } from "./types";
 
 const engine = new SimulationEngine();
+const detector = new AnomalyDetector();
 let started = false;
 let running = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -34,16 +38,21 @@ function nextTimestamp(): number {
   return lastTs;
 }
 
-/** Simulate the last 15 minutes in one go and send them as one batch. */
+/** Simulate and analyse the last 15 minutes in one go; send as one batch. */
 function sendBackfill(): void {
   const now = Math.round(Date.now() / SIM_CONFIG.tickMs) * SIM_CONFIG.tickMs;
   const steps = Math.floor((SIM_CONFIG.backfillSec * 1000) / SIM_CONFIG.tickMs);
-  const samples: TelemetrySample[] = [];
+  const frames: TableFrame[] = [];
+  // Events change every second while open; keep only the latest version of each.
+  const events = new Map<string, AnomalyEvent>();
+
   for (let i = steps; i >= 1; i--) {
-    samples.push(...engine.tick(now - i * SIM_CONFIG.tickMs));
+    const out = detector.process(engine.tick(now - i * SIM_CONFIG.tickMs));
+    frames.push(...out.frames);
+    for (const e of out.events) events.set(e.id, e);
   }
   lastTs = now - SIM_CONFIG.tickMs;
-  send({ type: "batch", samples, backfill: true });
+  send({ type: "batch", frames, events: [...events.values()], backfill: true });
 }
 
 /**
@@ -54,7 +63,8 @@ function scheduleNextTick(): void {
   const delay = SIM_CONFIG.tickMs - (Date.now() % SIM_CONFIG.tickMs);
   timer = setTimeout(() => {
     if (!running) return;
-    send({ type: "batch", samples: engine.tick(nextTimestamp()), backfill: false });
+    const out = detector.process(engine.tick(nextTimestamp()));
+    send({ type: "batch", frames: out.frames, events: out.events, backfill: false });
     scheduleNextTick();
   }, delay);
 }

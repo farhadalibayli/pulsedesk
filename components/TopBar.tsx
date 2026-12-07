@@ -5,6 +5,7 @@
  * pause/resume control for the simulation.
  */
 import { useEffect, useState } from "react";
+import { formatDate, formatTime, timeZoneLabel } from "@/lib/format";
 import { useTelemetry } from "@/lib/telemetry/TelemetryProvider";
 
 export function TopBar() {
@@ -93,8 +94,9 @@ function FeedState({ running }: { running: boolean }) {
 }
 
 /**
- * UTC wall clock, updated every second. UTC is the usual reference for
- * operations teams spread across time zones.
+ * Wall clock in the viewer's local time with the time-zone name, plus UTC
+ * as a secondary reference (the usual common clock for operations teams
+ * spread across time zones). Updated every second.
  * It only renders after the page has loaded in the browser, because the
  * server-rendered HTML would otherwise show a different time.
  */
@@ -106,13 +108,15 @@ function Clock() {
     return () => clearInterval(id);
   }, []);
 
-  const time = now ? now.toISOString().slice(11, 19) : "--:--:--";
-  const date = now ? now.toISOString().slice(0, 10) : "";
+  if (!now) return <span className="num text-[13px] text-faint">--:--:--</span>;
   return (
     <span className="num flex items-baseline gap-2 text-[13px]">
-      <span className="text-faint text-[11px]">{date}</span>
-      {time}
-      <span className="text-faint text-[10px]">UTC</span>
+      <span className="text-faint text-[11px]">{formatDate(now.getTime())}</span>
+      {formatTime(now.getTime())}
+      <span className="text-faint text-[10px]">{timeZoneLabel(now)}</span>
+      <span className="text-faint text-[11px]">
+        · {now.toISOString().slice(11, 19)} <span className="text-[10px]">UTC</span>
+      </span>
     </span>
   );
 }

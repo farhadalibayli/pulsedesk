@@ -17,9 +17,24 @@
  *                   or an error burst. Occasionally a whole studio lags.
  */
 import { FAULT_DURATION_SEC, GAME_PROFILES, SIM_CONFIG, type FaultKind } from "./profiles";
-import { chance, clamp, gaussian, pick, poisson, uniform } from "./random";
+import { chance, clamp, gaussian, pick, poisson, random, uniform } from "./random";
 import { TABLES, STUDIOS } from "./roster";
 import type { TableInfo, TelemetrySample } from "./types";
+
+/**
+ * Record of one injected fault: the "ground truth" the self-test compares
+ * detections against. The live app never looks at this (the detector has to
+ * find faults on its own, like it would with real data).
+ */
+export interface InjectedFault {
+  tableId: string;
+  kind: FaultKind;
+  /** True when it was part of a studio-wide lag. */
+  studioWide: boolean;
+  startTs: number;
+  endTs: number;
+  severity: number;
+}
 
 /** A fault currently affecting a table. */
 interface ActiveFault {
@@ -54,8 +69,12 @@ interface TableState {
 
 export class SimulationEngine {
   private states: TableState[];
+  /** Every fault started, if `recordFaults` was requested (self-test only). */
+  readonly faultLog: InjectedFault[] = [];
+  private recordFaults: boolean;
 
-  constructor(tables: TableInfo[] = TABLES) {
+  constructor(tables: TableInfo[] = TABLES, options: { recordFaults?: boolean } = {}) {
+    this.recordFaults = options.recordFaults ?? false;
     this.states = tables.map((info) => {
       const profile = GAME_PROFILES[info.game];
       const roundTarget = uniform(...profile.roundSec);
@@ -97,6 +116,7 @@ export class SimulationEngine {
       for (const state of this.states) {
         if (state.info.studio === studio && !state.fault) {
           state.fault = { kind: "streamLag", startSec: nowSec, endSec: nowSec + duration, severity };
+          this.logFault(state, true);
         }
       }
     }
@@ -111,9 +131,23 @@ export class SimulationEngine {
       const kind = pick<FaultKind>(["streamLag", "stalledRound", "errorBurst"]);
       const duration = uniform(...FAULT_DURATION_SEC[kind]);
       // Squaring a 0..1 random number makes mild faults more common than severe ones.
-      const severity = kind === "streamLag" ? 2 + Math.random() ** 2 * 10 : 1;
+      const severity = kind === "streamLag" ? 2 + random() ** 2 * 10 : 1;
       state.fault = { kind, startSec: nowSec, endSec: nowSec + duration, severity };
+      this.logFault(state, false);
     }
+  }
+
+  private logFault(state: TableState, studioWide: boolean): void {
+    if (!this.recordFaults || !state.fault) return;
+    const f = state.fault;
+    this.faultLog.push({
+      tableId: state.info.id,
+      kind: f.kind,
+      studioWide,
+      startTs: Math.round(f.startSec * 1000),
+      endTs: Math.round(f.endSec * 1000),
+      severity: f.severity,
+    });
   }
 
   /**

@@ -30,7 +30,7 @@ export class WorkerTelemetrySource implements TelemetrySource {
     this.worker.onmessage = (event: MessageEvent<WorkerToMain>) => {
       const msg = event.data;
       if (msg.type === "batch") {
-        this.emit({ kind: "batch", samples: msg.samples, backfill: msg.backfill });
+        this.emit({ kind: "batch", frames: msg.frames, events: msg.events, backfill: msg.backfill });
       } else if (msg.type === "state") {
         this.emit({ kind: "state", running: msg.running });
       }

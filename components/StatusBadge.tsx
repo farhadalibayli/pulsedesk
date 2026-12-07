@@ -1,7 +1,7 @@
 /**
  * Status colours and the small status pill used on tiles and pages.
  */
-import type { TableStatus } from "@/lib/telemetry/status";
+import type { TableStatus } from "@/lib/detect/types";
 
 /** Hex colour per status (also used by charts, which need real colour values). */
 export const STATUS_COLOR: Record<TableStatus, string> = {

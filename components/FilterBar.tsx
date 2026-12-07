@@ -6,7 +6,7 @@
  */
 import type { GameType, StudioId } from "@/lib/sim/types";
 import { GAME_TYPES, STUDIOS, gameLabel, studioLabel } from "@/lib/sim/roster";
-import type { TableStatus } from "@/lib/telemetry/status";
+import type { TableStatus } from "@/lib/detect/types";
 import { STATUS_COLOR, STATUS_LABEL } from "./StatusBadge";
 
 /** The current filter selection. `null` means "All". */

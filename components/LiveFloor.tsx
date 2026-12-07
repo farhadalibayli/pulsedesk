@@ -6,7 +6,8 @@
  */
 import { useState } from "react";
 import { useTelemetry } from "@/lib/telemetry/TelemetryProvider";
-import { formatMs } from "@/lib/telemetry/status";
+import { formatMs } from "@/lib/detect/metrics";
+import { formatTime, timeZoneLabel } from "@/lib/format";
 import { FilterBar, NO_FILTERS, type FloorFilters } from "./FilterBar";
 import { TableTile } from "./TableTile";
 
@@ -22,7 +23,7 @@ export function LiveFloor() {
     (t) =>
       (filters.game === null || t.info.game === filters.game) &&
       (filters.studio === null || t.info.studio === filters.studio) &&
-      (filters.status === null || t.current.status === filters.status),
+      (filters.status === null || (t.current?.status ?? "healthy") === filters.status),
   );
 
   return (
@@ -32,7 +33,7 @@ export function LiveFloor() {
         <div>
           <h1 className="text-[16px] font-semibold tracking-tight">Live Floor</h1>
           <p className="text-[12px] text-muted">
-            Status uses fixed thresholds: latency, errors in the last 30 s and round duration.
+            Status from adaptive baselines per table (sustained 3 of 5 s), with fixed hard limits as a safety net.
           </p>
         </div>
         <LastUpdate ts={store.getLatestTs()} />
@@ -85,7 +86,10 @@ function LastUpdate({ ts }: { ts: number }) {
   if (!ts) return <span className="text-[12px] text-faint">Waiting for telemetry…</span>;
   return (
     <span className="text-[12px] text-faint">
-      Last sample <span className="num text-muted">{new Date(ts).toISOString().slice(11, 19)} UTC</span>
+      Last sample{" "}
+      <span className="num text-muted">
+        {formatTime(ts)} {timeZoneLabel(new Date(ts))}
+      </span>
     </span>
   );
 }

@@ -7,6 +7,8 @@
  * UI has to change.
  */
 
+import type { AnomalyEvent, TableFrame } from "@/lib/detect/types";
+
 /** The three game types we monitor. */
 export type GameType = "roulette" | "blackjack" | "baccarat";
 
@@ -50,12 +52,14 @@ export interface TelemetrySample {
 /**
  * Events a telemetry source sends to its subscribers.
  *
- * - "batch":  a group of new samples. `backfill: true` means "this is the
- *             initial history, replace anything you had".
+ * - "batch":  new samples, each with its detection result (`frames`), plus
+ *             anomaly events that opened, changed or closed (`events`).
+ *             `backfill: true` means "this is the initial history, replace
+ *             anything you had".
  * - "state":  the source was paused or resumed.
  */
 export type TelemetryEvent =
-  | { kind: "batch"; samples: TelemetrySample[]; backfill: boolean }
+  | { kind: "batch"; frames: TableFrame[]; events: AnomalyEvent[]; backfill: boolean }
   | { kind: "state"; running: boolean };
 
 /** Callback signature for subscribers. */
@@ -64,9 +68,11 @@ export type TelemetryListener = (event: TelemetryEvent) => void;
 /**
  * The contract every telemetry source must follow.
  *
- * `WorkerTelemetrySource` (simulator) implements it today. A future
- * `WebSocketTelemetrySource` would implement the same five methods, and the
- * app would only need to change the one line that creates the source.
+ * `WorkerTelemetrySource` (simulator + detector) implements it today. A
+ * future `WebSocketTelemetrySource` would implement the same five methods:
+ * it would receive raw samples from the socket, pass them through the same
+ * `AnomalyDetector` (lib/detect) and emit the result. The app would only
+ * need to change the one line that creates the source.
  */
 export interface TelemetrySource {
   /** Begin producing data. Safe to call once. */
