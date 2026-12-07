@@ -15,6 +15,9 @@
  * 3. Game profiles  Each game type has its own normal ranges (profiles.ts).
  * 4. Faults         Rarely, a table gets a fault: stream lag, a stalled round
  *                   or an error burst. Occasionally a whole studio lags.
+ *
+ * Scenarios (Replay Lab) switch the random faults off (`randomFaults: false`)
+ * and plan exact faults instead with `scheduleFault()`.
  */
 import { FAULT_DURATION_SEC, GAME_PROFILES, SIM_CONFIG, type FaultKind } from "./profiles";
 import { chance, clamp, gaussian, pick, poisson, random, uniform } from "./random";
@@ -41,8 +44,24 @@ interface ActiveFault {
   kind: FaultKind;
   startSec: number;
   endSec: number;
-  /** For stream lag: how many times the normal latency it peaks at. */
+  /**
+   * Stream lag: how many times the normal latency it peaks at.
+   * Error burst: multiplier on the burst's error rate (1 = normal burst).
+   * Stalled round: not used (a stalled round simply stops).
+   */
   severity: number;
+}
+
+/** A fault planned in advance by a scenario. */
+export interface PlannedFault {
+  tableId: string;
+  kind: FaultKind;
+  /** Start time in milliseconds (same clock as `tick(ts)`). */
+  startTs: number;
+  durationSec: number;
+  severity: number;
+  /** Logged as studio-wide in the fault log. */
+  studioWide?: boolean;
 }
 
 /** Everything the engine remembers about one table between ticks. */
@@ -72,9 +91,16 @@ export class SimulationEngine {
   /** Every fault started, if `recordFaults` was requested (self-test only). */
   readonly faultLog: InjectedFault[] = [];
   private recordFaults: boolean;
+  private randomFaults: boolean;
+  /** Faults planned with scheduleFault(), not yet started. */
+  private planned: PlannedFault[] = [];
 
-  constructor(tables: TableInfo[] = TABLES, options: { recordFaults?: boolean } = {}) {
+  constructor(
+    tables: TableInfo[] = TABLES,
+    options: { recordFaults?: boolean; randomFaults?: boolean } = {},
+  ) {
     this.recordFaults = options.recordFaults ?? false;
+    this.randomFaults = options.randomFaults ?? true;
     this.states = tables.map((info) => {
       const profile = GAME_PROFILES[info.game];
       const roundTarget = uniform(...profile.roundSec);
@@ -99,13 +125,33 @@ export class SimulationEngine {
    */
   tick(ts: number): TelemetrySample[] {
     const nowSec = ts / 1000;
-    this.maybeStartStudioFault(nowSec);
+    if (this.randomFaults) this.maybeStartStudioFault(nowSec);
+    this.startPlannedFaults(nowSec);
     return this.states.map((state) => this.tickTable(state, ts, nowSec));
   }
 
   // ---------------------------------------------------------------------------
   // Faults
   // ---------------------------------------------------------------------------
+
+  /** Plan a fault for later (Replay Lab scenarios). */
+  scheduleFault(fault: PlannedFault): void {
+    this.planned.push(fault);
+  }
+
+  /** Start planned faults whose time has come (they replace any current fault). */
+  private startPlannedFaults(nowSec: number): void {
+    if (this.planned.length === 0) return;
+    const due = this.planned.filter((p) => p.startTs / 1000 <= nowSec);
+    if (due.length === 0) return;
+    this.planned = this.planned.filter((p) => p.startTs / 1000 > nowSec);
+    for (const p of due) {
+      const state = this.states.find((s) => s.info.id === p.tableId);
+      if (!state) continue;
+      state.fault = { kind: p.kind, startSec: nowSec, endSec: nowSec + p.durationSec, severity: p.severity };
+      this.logFault(state, p.studioWide ?? false);
+    }
+  }
 
   /** Rare network problem that lags every table in one studio at once. */
   private maybeStartStudioFault(nowSec: number): void {
@@ -127,7 +173,7 @@ export class SimulationEngine {
     if (state.fault && nowSec >= state.fault.endSec) {
       state.fault = null;
     }
-    if (!state.fault && chance(SIM_CONFIG.faultChancePerSec)) {
+    if (this.randomFaults && !state.fault && chance(SIM_CONFIG.faultChancePerSec)) {
       const kind = pick<FaultKind>(["streamLag", "stalledRound", "errorBurst"]);
       const duration = uniform(...FAULT_DURATION_SEC[kind]);
       // Squaring a 0..1 random number makes mild faults more common than severe ones.
@@ -226,7 +272,7 @@ export class SimulationEngine {
 
     // --- Errors ------------------------------------------------------------
     let errorRate = profile.baseErrorRate;
-    if (isErrorBurst) errorRate += uniform(0.4, 2.5) * envelope;
+    if (isErrorBurst && fault) errorRate += uniform(0.4, 2.5) * fault.severity * envelope;
     if (isLagging) errorRate += 0.05 * envelope; // timeouts during lag
 
     return {

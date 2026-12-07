@@ -1,6 +1,10 @@
 /**
  * Detector settings. Everything that decides "how unusual is unusual" lives
  * here, so the detector logic itself has no magic numbers.
+ *
+ * zFlag, sustainWindow, sustainCount and alpha are the DEFAULTS for the
+ * tunable settings (settings.ts). The Detector Tuning screen can override
+ * them per game type and per metric; everything else here is fixed.
  */
 import type { GameType } from "@/lib/sim/types";
 import type { MetricKey } from "./types";

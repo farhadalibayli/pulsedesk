@@ -17,9 +17,14 @@ export class EwmaBaseline {
   variance = 0;
 
   constructor(
-    private readonly alpha: number,
+    private alpha: number,
     private readonly warmup: number,
   ) {}
+
+  /** Change the learning rate (Detector Tuning). What was learned so far is kept. */
+  setAlpha(alpha: number): void {
+    this.alpha = alpha;
+  }
 
   /** True once enough samples have been seen to trust the baseline. */
   get ready(): boolean {

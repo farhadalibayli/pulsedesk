@@ -11,16 +11,20 @@
  *   stop()      -> close it
  *   pause()     -> stop forwarding messages (or tell the server to pause)
  *   resume()    -> forward again
+ *   setDetectionSettings() -> apply to its AnomalyDetector
  *   subscribe() -> same as below
  * then change the single `new WorkerTelemetrySource()` call in
  * `lib/telemetry/TelemetryProvider.tsx`.
  */
+import type { DetectionSettings } from "@/lib/detect/settings";
 import type { MainToWorker, WorkerToMain } from "./protocol";
 import type { TelemetryEvent, TelemetryListener, TelemetrySource } from "./types";
 
 export class WorkerTelemetrySource implements TelemetrySource {
   private worker: Worker | null = null;
   private listeners = new Set<TelemetryListener>();
+  /** Latest settings, remembered so "start" can carry them. */
+  private settings: DetectionSettings | undefined;
 
   start(): void {
     if (this.worker) return;
@@ -35,7 +39,7 @@ export class WorkerTelemetrySource implements TelemetrySource {
         this.emit({ kind: "state", running: msg.running });
       }
     };
-    this.send({ type: "start" });
+    this.send({ type: "start", settings: this.settings });
   }
 
   stop(): void {
@@ -49,6 +53,11 @@ export class WorkerTelemetrySource implements TelemetrySource {
 
   resume(): void {
     this.send({ type: "resume" });
+  }
+
+  setDetectionSettings(settings: DetectionSettings): void {
+    this.settings = settings;
+    this.send({ type: "settings", settings });
   }
 
   subscribe(listener: TelemetryListener): () => void {

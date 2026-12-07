@@ -43,7 +43,8 @@ components/*  React UI (Live Floor, Table Detail, top bar, ...)
 | `lib/sim/` | The simulator: table roster, per-game normal ranges and fault rates (`profiles.ts`), engine, worker, source |
 | `lib/detect/` | Adaptive anomaly detection: baselines, scoring, events, hard limits, self-test |
 | `lib/incidents/` | Groups anomaly events into incidents: grouping, severity/impact, summaries, lifecycle, localStorage |
-| `lib/telemetry/` | Browser-side store, React provider/hook |
+| `lib/telemetry/` | Browser-side store, React provider/hooks (telemetry, incidents, profiles) |
+| `lib/lab/` | Detector Tuning evaluation and Replay Lab: scenarios, replay, report, their own Web Worker |
 | `components/` | UI building blocks |
 | `app/` | One folder per screen (Next.js App Router) |
 
@@ -71,7 +72,8 @@ that table's own recent history (`baseline.ts`).
 1. **Score** every new value as a z-score: how many standard deviations it
    is from normal, in the bad direction only.
 2. **Sustain rule:** a metric is anomalous only if 3 of the last 5 seconds
-   score 4 or more, so single spikes never alert.
+   score 4 or more, so single spikes never alert. (These are the defaults;
+   they can be changed per game type and metric on the Detector Tuning screen.)
 3. **Events:** an anomaly event opens when that happens and closes after
    5 clean seconds. It records table, metric, start, end, peak score and a
    reason built from numbers ("Round time 41 s, normally 25-30 s").
@@ -163,9 +165,75 @@ and anomalies that were still open are closed as "stopped reporting".
 **Alerts:** when an incident becomes critical live, a toast appears and the
 top-bar counter pulses.
 
+### Detector Tuning (screen `/tuning`)
+
+Per game type and per metric, three settings can be changed (`lib/detect/settings.ts`;
+defaults from `lib/detect/config.ts`):
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| Sensitivity | sigma threshold a second must reach to count (lower = more sensitive) | 4 |
+| Sustain | how many of the last N seconds must count | 3 of 5 |
+| Baseline speed | EWMA alpha: how fast "normal" adapts (shown as memory in seconds) | 0.01 (latency, bets), 0.002 (round time, errors) |
+
+**Profiles** (`lib/detect/profiles.ts`): settings are saved as named profiles
+per game type in `localStorage` (key `pulsedesk.profiles.v1`). One profile per
+game type is *active*; the live detector switches to it immediately (no
+reload). "Reset to defaults" makes the built-in Default active again and keeps
+the saved profiles.
+
+**Evaluate** runs the self-test engine (`lib/detect/evaluate.ts`) in a separate
+Web Worker (`lib/lab/worker.ts`) on a fixed seed (42), 1 h or 4 h of simulated
+time, and shows caught / missed / false alarms / average time to detect for the
+current settings, the defaults and the fixed thresholds. One simulation feeds
+all detector variants at once; 1 h takes about 6-9 s, 4 h about 15-20 s.
+
+**Trade-off chart:** the same run is scored at sensitivities 2 to 12 for one
+game type (all four metrics together, or one chosen metric). Seed 42, 1 h,
+roulette, all metrics:
+
+| Sensitivity (sigma) | 2 | 3 | 4 (default) | 8 | 10 | 12 |
+| --- | --- | --- | --- | --- | --- | --- |
+| False alarms | 341 | 5 | 0 | 0 | 0 | 0 |
+| Missed faults | 0 | 0 | 0 | 1 | 5 | 9 |
+
+### Replay Lab (screen `/replay`)
+
+Build a scenario (`lib/lab/scenarios.ts`): one or more faults, each with a
+target (a table or a whole studio), type (stream lag, stalled round, error
+burst), severity, start time and duration. Three samples are built in; your
+own scenarios are saved in `localStorage` (key `pulsedesk.scenarios.v1`).
+
+**Run** (`lib/lab/replay.ts`): seeded simulation, 10-minute fault-free
+warm-up, then exactly the scenario's faults (random faults off). The same
+scenario always replays the same way. It uses the live detector's active
+profiles. Playback has play/pause, step, 1x/5x/20x and a scrubber; charts show
+the affected tables with markers for when the adaptive detector (A), the fixed
+thresholds (F) fired and when an incident opened (INC).
+
+**Results:** time to detect per fault for
+
+- *Adaptive*: the detector with the active profiles;
+- *Fixed thresholds*: the hard limits alone;
+- *15-min polling*: someone checks the dashboard every 15 minutes and sees the
+  fixed thresholds at that moment. Every possible check time in the cycle is
+  tried; the result is the chance a check catches the fault and the average
+  delay when it does. Below 50% it is shown as "usually missed".
+
+Sample results (default settings):
+
+| Scenario | Adaptive | Fixed thresholds | 15-min polling |
+| --- | --- | --- | --- |
+| Single table stream lag (5x, 75 s) | 6 s | 12 s | usually missed (7%) |
+| Stalled roulette round (150 s) | 15 s | 1 min 21 s | usually missed (13%) |
+| Studio-wide network lag (4x, 90 s) | 4 s | 10 s | usually missed (9%) |
+
+**Export report** downloads a Markdown summary (`lib/lab/report.ts`): faults,
+time-to-detect table, incidents, timeline and method notes.
+
 ### Using real data later
 
-Write a class with the same five methods as `TelemetrySource`
+Write a class with the same six methods as `TelemetrySource`
 (`lib/sim/types.ts`), for example one that reads a WebSocket, and change the
 single `new WorkerTelemetrySource()` line in
 `lib/telemetry/TelemetryProvider.tsx`.

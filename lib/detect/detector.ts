@@ -29,6 +29,12 @@
  * Separate per game type: every table has its own baselines, and the
  * minimum allowed variation (the "floors" in config.ts) is set per game type.
  *
+ * Tunable settings: sensitivity (zFlag), the sustain rule and the baseline
+ * speed (alpha) come from a `DetectionSettings` object, per game type and
+ * per metric (settings.ts). The defaults are those in config.ts; the
+ * Detector Tuning screen can replace them while the detector runs
+ * (`setSettings`).
+ *
  * This class is pure logic (no timers, no browser APIs). It runs inside the
  * Web Worker next to the simulator, and the self-test runs it in Node.
  */
@@ -38,6 +44,7 @@ import { EwmaBaseline } from "./baseline";
 import { DETECT_CONFIG as CFG } from "./config";
 import { evaluateLimits } from "./limits";
 import { METRICS } from "./metrics";
+import { defaultSettings, type DetectionSettings } from "./settings";
 import {
   levelToStatus,
   METRIC_KEYS,
@@ -58,7 +65,7 @@ interface WindowPoint {
 
 interface MetricState {
   baseline: EwmaBaseline;
-  /** The last `sustainWindow` seconds. */
+  /** The last `sustainWindow` seconds (sustainWindow comes from the settings). */
   window: WindowPoint[];
   /** The open event for this metric, if any. */
   event: AnomalyEvent | null;
@@ -81,19 +88,38 @@ export interface DetectorOutput {
 
 export class AnomalyDetector {
   private tables = new Map<string, TableState>();
+  private settings: DetectionSettings;
 
-  constructor(tables: TableInfo[] = TABLES) {
+  constructor(tables: TableInfo[] = TABLES, settings: DetectionSettings = defaultSettings()) {
+    this.settings = settings;
     for (const info of tables) {
       const metrics = {} as Record<MetricKey, MetricState>;
       for (const key of METRIC_KEYS) {
         metrics[key] = {
-          baseline: new EwmaBaseline(CFG.alpha[key], CFG.warmupSamples),
+          baseline: new EwmaBaseline(settings[info.game][key].alpha, CFG.warmupSamples),
           window: [],
           event: null,
           lastFlaggedTs: 0,
         };
       }
       this.tables.set(info.id, { info, recent: [], metrics });
+    }
+  }
+
+  /**
+   * Switch to new settings while running. Baselines keep what they learned
+   * (only their learning speed changes); sustain windows are trimmed if the
+   * new window is shorter. Takes effect from the next second.
+   */
+  setSettings(settings: DetectionSettings): void {
+    this.settings = settings;
+    for (const table of this.tables.values()) {
+      for (const key of METRIC_KEYS) {
+        const ms = settings[table.info.game][key];
+        const state = table.metrics[key];
+        state.baseline.setAlpha(ms.alpha);
+        while (state.window.length > ms.sustainWindow) state.window.shift();
+      }
     }
   }
 
@@ -166,6 +192,7 @@ export class AnomalyDetector {
   ): MetricReading {
     const state = table.metrics[key];
     const meta = METRICS[key];
+    const ms = this.settings[table.info.game][key]; // tunable settings for this game + metric
     const players = sample.activePlayers;
 
     // --- 1. The value in display units, and the value the baseline models ---
@@ -204,14 +231,14 @@ export class AnomalyDetector {
     }
 
     // --- 3. Sustain window -----------------------------------------------------
-    const flagged = score >= CFG.zFlag;
+    const flagged = score >= ms.zFlag;
     state.window.push({ ts: sample.ts, score, flagged });
-    if (state.window.length > CFG.sustainWindow) state.window.shift();
+    if (state.window.length > ms.sustainWindow) state.window.shift();
     const flaggedCount = state.window.filter((p) => p.flagged).length;
     const severeCount = state.window.filter((p) => p.score >= CFG.zDown).length;
 
     // --- 4. Event lifecycle ----------------------------------------------------
-    if (!state.event && flaggedCount >= CFG.sustainCount && low !== null && high !== null) {
+    if (!state.event && flaggedCount >= ms.sustainCount && low !== null && high !== null) {
       const first = state.window.find((p) => p.flagged)!;
       state.event = {
         id: `${table.info.id}:${key}:${first.ts}`,
@@ -231,8 +258,8 @@ export class AnomalyDetector {
     let level: Level = 0;
     const event = state.event;
     if (event) {
-      // Down = severe for 3 of 5 seconds AND breaking the hard "degraded" limit.
-      level = severeCount >= CFG.sustainCount && hardLevel >= 1 ? 2 : 1;
+      // Down = severe for (by default) 3 of 5 seconds AND breaking the hard "degraded" limit.
+      level = severeCount >= ms.sustainCount && hardLevel >= 1 ? 2 : 1;
       if (level === 2) event.severity = "down";
       if (flagged) state.lastFlaggedTs = sample.ts;
 
@@ -247,7 +274,7 @@ export class AnomalyDetector {
       }
 
       if (flaggedCount === 0) {
-        // Five clean seconds in a row: the anomaly is over.
+        // A whole sustain window of clean seconds (5 by default): the anomaly is over.
         event.endTs = state.lastFlaggedTs || sample.ts;
         state.event = null;
         level = 0;

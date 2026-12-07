@@ -12,8 +12,11 @@
  *                          the first frame), then ticks once per second
  *   page sends "pause"  -> ticking stops
  *   page sends "resume" -> ticking continues from the current time
+ *   page sends "settings" -> the detector switches to new tuning settings
+ *                          (from Detector Tuning) from the next second
  */
 import { AnomalyDetector } from "@/lib/detect/detector";
+import { sanitizeSettings } from "@/lib/detect/settings";
 import type { AnomalyEvent, TableFrame } from "@/lib/detect/types";
 import { SimulationEngine } from "./engine";
 import { SIM_CONFIG } from "./profiles";
@@ -74,6 +77,7 @@ self.onmessage = (event: MessageEvent<MainToWorker>) => {
     case "start":
       if (started) return;
       started = true;
+      if (event.data.settings) detector.setSettings(sanitizeSettings(event.data.settings));
       sendBackfill();
       running = true;
       send({ type: "state", running });
@@ -92,6 +96,10 @@ self.onmessage = (event: MessageEvent<MainToWorker>) => {
       running = true;
       send({ type: "state", running });
       scheduleNextTick();
+      break;
+
+    case "settings":
+      detector.setSettings(sanitizeSettings(event.data.settings));
       break;
   }
 };

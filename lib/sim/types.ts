@@ -7,6 +7,7 @@
  * UI has to change.
  */
 
+import type { DetectionSettings } from "@/lib/detect/settings";
 import type { AnomalyEvent, TableFrame } from "@/lib/detect/types";
 
 /** The three game types we monitor. */
@@ -69,7 +70,7 @@ export type TelemetryListener = (event: TelemetryEvent) => void;
  * The contract every telemetry source must follow.
  *
  * `WorkerTelemetrySource` (simulator + detector) implements it today. A
- * future `WebSocketTelemetrySource` would implement the same five methods:
+ * future `WebSocketTelemetrySource` would implement the same six methods:
  * it would receive raw samples from the socket, pass them through the same
  * `AnomalyDetector` (lib/detect) and emit the result. The app would only
  * need to change the one line that creates the source.
@@ -83,6 +84,8 @@ export interface TelemetrySource {
   pause(): void;
   /** Continue after `pause()`. */
   resume(): void;
+  /** Use these detection settings (Detector Tuning's active profiles), right away. */
+  setDetectionSettings(settings: DetectionSettings): void;
   /** Register a listener. Returns a function that unsubscribes it. */
   subscribe(listener: TelemetryListener): () => void;
 }

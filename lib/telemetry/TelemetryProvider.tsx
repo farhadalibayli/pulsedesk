@@ -21,12 +21,14 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { WorkerTelemetrySource } from "@/lib/sim/source";
 import type { TelemetrySource } from "@/lib/sim/types";
+import { ProfileStore } from "@/lib/detect/profiles";
 import { IncidentStore } from "@/lib/incidents/store";
 import { TelemetryStore } from "./store";
 
 interface TelemetryContextValue {
   store: TelemetryStore;
   incidents: IncidentStore;
+  profiles: ProfileStore;
   source: React.RefObject<TelemetrySource | null>;
 }
 
@@ -36,14 +38,20 @@ export function TelemetryProvider({ children }: { children: React.ReactNode }) {
   // One store for the lifetime of the page.
   const [store] = useState(() => new TelemetryStore());
   const [incidents] = useState(() => new IncidentStore());
+  const [profiles] = useState(() => new ProfileStore());
   const sourceRef = useRef<TelemetrySource | null>(null);
 
   useEffect(() => {
     // >>> To use real data, replace this line with e.g. new WebSocketTelemetrySource(url) <<<
     const source: TelemetrySource = new WorkerTelemetrySource();
 
-    // Restore saved incidents before any new data arrives.
+    // Restore saved incidents and detection profiles before any new data arrives.
     incidents.load();
+    profiles.load();
+    // The detector starts with the active profiles and follows every change
+    // made on the Detector Tuning screen right away.
+    source.setDetectionSettings(profiles.activeSettings());
+    const unsubscribeProfiles = profiles.subscribe(() => source.setDetectionSettings(profiles.activeSettings()));
 
     const unsubscribe = source.subscribe(store.handleEvent);
     const unsubscribeIncidents = source.subscribe(incidents.handleEvent);
@@ -61,14 +69,15 @@ export function TelemetryProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener("pagehide", onHide);
       document.removeEventListener("visibilitychange", onHide);
       unsubscribeIncidents();
+      unsubscribeProfiles();
       unsubscribe();
       source.stop();
       sourceRef.current = null;
     };
-  }, [store, incidents]);
+  }, [store, incidents, profiles]);
 
   return (
-    <TelemetryContext.Provider value={{ store, incidents, source: sourceRef }}>{children}</TelemetryContext.Provider>
+    <TelemetryContext.Provider value={{ store, incidents, profiles, source: sourceRef }}>{children}</TelemetryContext.Provider>
   );
 }
 
@@ -104,4 +113,13 @@ export function useIncidents() {
   const { incidents } = ctx;
   const version = useSyncExternalStore(incidents.subscribe, incidents.getVersion, () => 0);
   return { incidentStore: incidents, version };
+}
+
+/** Detection profiles (Detector Tuning). Re-renders when profiles change. */
+export function useProfiles() {
+  const ctx = useContext(TelemetryContext);
+  if (!ctx) throw new Error("useProfiles must be used inside <TelemetryProvider>");
+  const { profiles } = ctx;
+  const version = useSyncExternalStore(profiles.subscribe, profiles.getVersion, () => 0);
+  return { profileStore: profiles, version };
 }

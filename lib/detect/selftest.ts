@@ -13,17 +13,8 @@
  *      Adaptive only       adaptive baselines + sustain rule, no safety net
  *      Adaptive + limits   what the app now uses
  *
- * Definitions
- * -----------
- * Episode       a continuous run of seconds where a table is not healthy.
- * Caught        a fault is caught if an episode on that table overlaps the
- *               fault (from its start to 30 s after its end).
- * Time to detect  first overlapping episode start minus fault start (0 if
- *               the table was already flagged).
- * False alarm   an episode that overlaps no fault on that table (a fault's
- *               window here extends 90 s past its end, because e.g. a round
- *               that was stalled still reports its long duration until the
- *               next round finishes).
+ * Definitions (caught, missed, false alarm, time to detect) are in
+ * lib/detect/evaluate.ts, which the Detector Tuning screen also uses.
  *
  * Incidents (lib/incidents)
  * -------------------------
@@ -35,13 +26,12 @@
  *                     grouped into ONE studio incident? Also counts studio
  *                     incidents that do not match any studio-wide fault.
  */
-import { AnomalyDetector } from "./detector";
-import type { AnomalyEvent, DetectionFrame, TableStatus } from "./types";
+import { EVAL_CONFIG, runEvaluation, scoreEpisodes, type StatusView } from "./evaluate";
+import { defaultSettings } from "./settings";
+import type { AnomalyEvent } from "./types";
 import { IncidentEngine } from "@/lib/incidents/engine";
 import { INCIDENT_CONFIG } from "@/lib/incidents/config";
-import { SimulationEngine, type InjectedFault } from "@/lib/sim/engine";
-import { seedRandom } from "@/lib/sim/random";
-import { TABLES, TABLES_BY_ID } from "@/lib/sim/roster";
+import { TABLES_BY_ID } from "@/lib/sim/roster";
 
 // ---- Settings -----------------------------------------------------------------
 const args = process.argv.slice(2);
@@ -51,106 +41,31 @@ const argValue = (name: string, fallback: number) => {
 };
 const SEED = argValue("seed", 42);
 const HOURS = argValue("hours", 1);
-const WARMUP_SEC = 10 * 60;
-const MEASURE_SEC = Math.round(HOURS * 3600);
-const TAIL_SEC = 3 * 60;
-const CATCH_GRACE_MS = 30_000;
-const FALSE_ALARM_GRACE_MS = 90_000;
+const CATCH_GRACE_MS = EVAL_CONFIG.catchGraceMs;
 
-type Method = { name: string; status: (f: DetectionFrame) => TableStatus };
-const METHODS: Method[] = [
-  { name: "Fixed thresholds", status: (f) => f.limitStatus },
-  { name: "Adaptive only", status: (f) => f.adaptiveStatus },
-  { name: "Adaptive + limits", status: (f) => f.status },
+/** The three methods compared, all from the same detector (default settings). */
+const METHODS: { name: string; view: StatusView }[] = [
+  { name: "Fixed thresholds", view: "limits" },
+  { name: "Adaptive only", view: "adaptive" },
+  { name: "Adaptive + limits", view: "final" },
 ];
 
-interface Episode {
-  tableId: string;
-  start: number;
-  end: number;
-}
-
-// ---- Run the simulation -------------------------------------------------------
-seedRandom(SEED);
-const engine = new SimulationEngine(TABLES, { recordFaults: true });
-const detector = new AnomalyDetector();
+// ---- Run the simulation (lib/detect/evaluate.ts) --------------------------------
 const incidentEngine = new IncidentEngine();
 /** Latest version of every anomaly event, by id. */
 const rawEvents = new Map<string, AnomalyEvent>();
 
-const t0 = Date.UTC(2026, 0, 1, 0, 0, 0);
-const measureStart = t0 + WARMUP_SEC * 1000;
-const measureEnd = measureStart + MEASURE_SEC * 1000;
-const totalSec = WARMUP_SEC + MEASURE_SEC + TAIL_SEC;
-
-// Per method, per table: the open episode (if any) and the finished ones.
-const open = METHODS.map(() => new Map<string, Episode>());
-const episodes: Episode[][] = METHODS.map(() => []);
-
-for (let i = 0; i < totalSec; i++) {
-  const ts = t0 + i * 1000;
-  const { frames, events } = detector.process(engine.tick(ts));
-  for (const e of events) rawEvents.set(e.id, e);
-  incidentEngine.ingest(frames, events);
-  for (const { detection } of frames) {
-    METHODS.forEach((method, m) => {
-      const bad = method.status(detection) !== "healthy";
-      const current = open[m].get(detection.tableId);
-      if (bad && !current) open[m].set(detection.tableId, { tableId: detection.tableId, start: ts, end: ts });
-      else if (bad && current) current.end = ts;
-      else if (!bad && current) {
-        episodes[m].push(current);
-        open[m].delete(detection.tableId);
-      }
-    });
-  }
-}
-open.forEach((map, m) => episodes[m].push(...map.values()));
-
-// ---- Score each method --------------------------------------------------------
-const allFaults = engine.faultLog;
-const measuredFaults = allFaults.filter((f) => f.startTs >= measureStart && f.startTs < measureEnd);
-
-const overlaps = (e: Episode, from: number, to: number) => e.start <= to && e.end >= from;
-
-interface Result {
-  caught: number;
-  missed: number;
-  falseAlarms: number;
-  avgDetectSec: number | null;
-  caughtByKind: Record<string, number>;
-}
-
-function score(eps: Episode[]): Result {
-  const detectTimes: number[] = [];
-  const caughtByKind: Record<string, number> = {};
-  let caught = 0;
-
-  for (const fault of measuredFaults) {
-    const hit = eps
-      .filter((e) => e.tableId === fault.tableId && overlaps(e, fault.startTs, fault.endTs + CATCH_GRACE_MS))
-      .sort((a, b) => a.start - b.start)[0];
-    if (hit) {
-      caught += 1;
-      caughtByKind[fault.kind] = (caughtByKind[fault.kind] ?? 0) + 1;
-      detectTimes.push(Math.max(0, hit.start - fault.startTs) / 1000);
-    }
-  }
-
-  const isExplained = (e: Episode) =>
-    allFaults.some(
-      (f: InjectedFault) => f.tableId === e.tableId && overlaps(e, f.startTs, f.endTs + FALSE_ALARM_GRACE_MS),
-    );
-  const falseAlarms = eps.filter((e) => e.start >= measureStart && e.start < measureEnd && !isExplained(e)).length;
-
-  return {
-    caught,
-    missed: measuredFaults.length - caught,
-    falseAlarms,
-    avgDetectSec: detectTimes.length ? detectTimes.reduce((a, b) => a + b, 0) / detectTimes.length : null,
-    caughtByKind,
-  };
-}
+const run = runEvaluation({
+  seed: SEED,
+  hours: HOURS,
+  settings: [defaultSettings()],
+  // Feed the incident engine with the same detector output, second by second.
+  onSecond: ([out]) => {
+    for (const e of out.events) rawEvents.set(e.id, e);
+    incidentEngine.ingest(out.frames, out.events);
+  },
+});
+const { measureStart, measureEnd, allFaults, measuredFaults } = run;
 
 // ---- Report -------------------------------------------------------------------
 const kinds = ["streamLag", "stalledRound", "errorBurst"] as const;
@@ -172,8 +87,8 @@ console.log(
     "   Caught by kind (lag / stall / errors)",
 );
 console.log("-".repeat(102));
-for (const [m, method] of METHODS.entries()) {
-  const r = score(episodes[m]);
+for (const method of METHODS) {
+  const r = scoreEpisodes(run, run.episodes[0][method.view]);
   const pct = measuredFaults.length ? ` (${Math.round((100 * r.caught) / measuredFaults.length)}%)` : "";
   console.log(
     pad(method.name, 20) +
