@@ -5,7 +5,8 @@
  *   table (older ones are dropped).
  * - Keeps each table's anomaly events (open ones, and closed ones that ended
  *   within the last 15 minutes).
- * - Pre-computes floor-wide numbers (uptime, open incidents, totals).
+ * - Pre-computes floor-wide numbers (uptime, open anomalies, totals).
+ *   Incidents (grouped anomalies) live in lib/incidents/store.ts.
  * - Tells React when something changed (via `subscribe` + `getVersion`).
  *
  * Status is NOT computed here any more: the detector in the Web Worker does
@@ -44,8 +45,8 @@ export interface FloorSummary {
    * Degraded still counts as "up" because the game keeps running.
    */
   uptimePct: number;
-  /** Anomaly events that are still open, across all tables. */
-  openIncidents: number;
+  /** Anomaly events that are still open, across all tables (raw, before grouping into incidents). */
+  openAnomalies: number;
   totalPlayers: number;
   totalBetsPerMinute: number;
   avgLatencyMs: number;
@@ -176,7 +177,7 @@ export class TelemetryStore {
         if (frame.status !== "down") upSeconds += 1;
       }
       for (const ev of table.events.values()) {
-        if (ev.endTs === null) s.openIncidents += 1;
+        if (ev.endTs === null) s.openAnomalies += 1;
       }
       const latest = table.samples[table.samples.length - 1];
       if (latest) {
@@ -208,7 +209,7 @@ function emptySummary(): FloorSummary {
     degraded: 0,
     down: 0,
     uptimePct: 100,
-    openIncidents: 0,
+    openAnomalies: 0,
     totalPlayers: 0,
     totalBetsPerMinute: 0,
     avgLatencyMs: 0,

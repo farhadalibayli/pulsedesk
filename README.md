@@ -28,8 +28,11 @@ lib/sim/worker.ts  (Web Worker, own thread)
         ▼
 lib/sim/source.ts  WorkerTelemetrySource  (implements TelemetrySource)
         │  subscribe()
-        ▼
-lib/telemetry/store.ts  TelemetryStore: 15 min of samples + detection, events, floor summary
+        ├──────────────────────────────────────────────┐
+        ▼                                              ▼
+lib/telemetry/store.ts  TelemetryStore:      lib/incidents/store.ts  IncidentStore:
+  15 min of samples + detection, events,       IncidentEngine (grouping, severity, auto-resolve)
+  floor summary                                + localStorage + critical alerts
         │  useTelemetry() hook
         ▼
 components/*  React UI (Live Floor, Table Detail, top bar, ...)
@@ -39,6 +42,7 @@ components/*  React UI (Live Floor, Table Detail, top bar, ...)
 | --- | --- |
 | `lib/sim/` | The simulator: table roster, per-game normal ranges and fault rates (`profiles.ts`), engine, worker, source |
 | `lib/detect/` | Adaptive anomaly detection: baselines, scoring, events, hard limits, self-test |
+| `lib/incidents/` | Groups anomaly events into incidents: grouping, severity/impact, summaries, lifecycle, localStorage |
 | `lib/telemetry/` | Browser-side store, React provider/hook |
 | `components/` | UI building blocks |
 | `app/` | One folder per screen (Next.js App Router) |
@@ -106,6 +110,58 @@ of injected faults. Seed 42, 1 hour:
 | Fixed thresholds | 38 / 39 | 1 | 0 | 22.8 s |
 | Adaptive only | 39 / 39 | 0 | 0 | 6.5 s |
 | Adaptive + limits (used by the app) | 39 / 39 | 0 | 0 | 6.2 s |
+
+It also feeds the incident engine and reports noise reduction and
+studio-wide grouping:
+
+| Run | Raw anomaly events | Incidents | Noise reduction | Studio-wide faults grouped |
+| --- | --- | --- | --- | --- |
+| Seed 42, 1 h | 70 | 30 | 57% | 1 / 1 |
+| Seed 42, 6 h | 427 | 179 | 58% | 9 / 9 |
+| Seed 7, 6 h | 379 | 173 | 54% | 6 / 6 (plus 1 studio incident from 4 unrelated faults that started within 30 s) |
+
+### Incidents (`lib/incidents/`)
+
+Raw anomaly events are grouped into **incidents**, which is what an operator
+actually handles (Incident Inbox screen, "Open incidents" in the top bar).
+
+**Grouping** (`engine.ts`):
+
+1. *Same table:* an anomaly joins the table's unresolved incident if it starts
+   while that table's anomalies are ongoing or within 60 s after they ended.
+2. *Studio-wide:* when anomalies on 3+ tables of the same studio start within
+   30 s of each other, their incidents are merged into one studio incident
+   (likely shared cause: stream, network). The earliest incident keeps its id.
+
+**Severity and impact** (`severity.ts`, numbers in `config.ts`):
+
+```
+severityScore = 10 (degraded) or 30 (down)
+              + 8 x (tables - 1)
+              + 3 x (players affected / 100)
+              + 2 x minutes (max 10)
+critical >= 50, major >= 25, else minor
+
+players affected = sum of each table's peak players while affected
+impact (player-min) = sum of players x minutes affected x (down 1.0, degraded 0.5)
+```
+
+**Lifecycle:** open -> acknowledged -> resolved. An incident auto-resolves 60 s
+after all its anomalies ended and stays in history. Every anomaly, system
+change and operator action (acknowledge, assign, note, resolve) is written to
+its timeline with a timestamp.
+
+**Summary** (`summary.ts`) is built only from numbers, e.g. *"Studio B: video
+latency rose to 5.1 s on 8 tables (normally ~265 ms); bets fell by up to 95%
+on 8 tables for 4 min 41 s. ~2,635 players affected."*
+
+**Persistence:** incidents and actions are saved in `localStorage`
+(key `pulsedesk.incidents.v1`, newest 300 kept). After a reload the simulator
+starts a fresh history, so events from before the saved point are ignored
+and anomalies that were still open are closed as "stopped reporting".
+
+**Alerts:** when an incident becomes critical live, a toast appears and the
+top-bar counter pulses.
 
 ### Using real data later
 

@@ -53,3 +53,28 @@ body {
   outline: 1px solid var(--color-accent);
   outline-offset: 1px;
 }
+
+/* Top-bar counter: three soft pulses when a new critical incident opens. */
+@keyframes counter-pulse {
+  0%, 100% { transform: scale(1); text-shadow: none; }
+  50% { transform: scale(1.25); text-shadow: 0 0 10px rgb(239 83 80 / 0.7); }
+}
+.counter-pulse {
+  animation: counter-pulse 0.8s ease-in-out 3;
+}
+
+/* Toast: slides up and fades in. */
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.toast-in {
+  animation: toast-in 0.2s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .counter-pulse,
+  .toast-in {
+    animation: none;
+  }
+}

@@ -3,14 +3,21 @@
 /**
  * Top bar: app name, floor-wide health numbers, live clock and the
  * pause/resume control for the simulation.
+ *
+ * "Open incidents" counts real incidents (open + acknowledged), not raw
+ * anomaly events. The number pulses briefly when a new critical incident opens.
  */
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { formatDate, formatTime, timeZoneLabel } from "@/lib/format";
-import { useTelemetry } from "@/lib/telemetry/TelemetryProvider";
+import { useIncidents, useTelemetry } from "@/lib/telemetry/TelemetryProvider";
 
 export function TopBar() {
   const { store, running, togglePause } = useTelemetry();
   const summary = store.getSummary();
+  const { incidentStore } = useIncidents();
+  const openIncidents = incidentStore.getOpenCount();
+  const pulsing = usePulse(incidentStore.getAlert()?.seq ?? 0);
 
   const uptimeClass =
     summary.uptimePct >= 99.5 ? "text-ok" : summary.uptimePct >= 98 ? "text-warn" : "text-crit";
@@ -37,9 +44,13 @@ export function TopBar() {
         <Metric label="Uptime 15m">
           <span className={uptimeClass}>{summary.uptimePct.toFixed(2)}%</span>
         </Metric>
-        <Metric label="Open incidents">
-          <span className={summary.openIncidents > 0 ? "text-warn" : "text-text"}>{summary.openIncidents}</span>
-        </Metric>
+        <Link href="/incidents" className="flex hover:bg-panel-2" aria-label={`${openIncidents} open incidents`}>
+          <Metric label="Open incidents">
+            <span className={`inline-block ${openIncidents > 0 ? "text-warn" : "text-text"} ${pulsing ? "counter-pulse text-crit" : ""}`}>
+              {openIncidents}
+            </span>
+          </Metric>
+        </Link>
         <Metric label="Tables down">
           <span className={summary.down > 0 ? "text-crit" : "text-text"}>{summary.down}</span>
         </Metric>
@@ -69,6 +80,18 @@ export function TopBar() {
       </div>
     </header>
   );
+}
+
+/** True for a couple of seconds whenever `seq` increases (a new critical alert). */
+function usePulse(seq: number): boolean {
+  const [pulsing, setPulsing] = useState(false);
+  useEffect(() => {
+    if (seq === 0) return;
+    setPulsing(true);
+    const id = setTimeout(() => setPulsing(false), 2400);
+    return () => clearTimeout(id);
+  }, [seq]);
+  return pulsing;
 }
 
 function Metric({ label, children }: { label: string; children: React.ReactNode }) {

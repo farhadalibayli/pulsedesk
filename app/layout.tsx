@@ -5,6 +5,7 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import "./globals.css";
+import { CriticalToast } from "@/components/CriticalToast";
 import { Sidebar } from "@/components/Sidebar";
 import { TopBar } from "@/components/TopBar";
 import { TelemetryProvider } from "@/lib/telemetry/TelemetryProvider";
@@ -39,6 +40,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <main className="min-w-0 flex-1 overflow-y-auto">{children}</main>
             </div>
           </div>
+          <CriticalToast />
         </TelemetryProvider>
       </body>
     </html>
