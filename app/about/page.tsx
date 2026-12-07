@@ -12,9 +12,9 @@ import { Panel } from "@/components/Panel";
 export const metadata: Metadata = { title: "About · PulseDesk" };
 
 const DETECTION = [
-  { method: "Fixed thresholds", caught: "38 / 39", falseAlarms: "0", detect: "22.8 s" },
-  { method: "Adaptive only", caught: "39 / 39", falseAlarms: "0", detect: "6.5 s" },
-  { method: "Adaptive + limits (used)", caught: "39 / 39", falseAlarms: "0", detect: "6.2 s" },
+  { method: "Fixed thresholds", caught: "22 / 26", falseAlarms: "0", detect: "22.2 s" },
+  { method: "Adaptive only", caught: "26 / 26", falseAlarms: "0", detect: "9.9 s" },
+  { method: "Adaptive + limits (used)", caught: "26 / 26", falseAlarms: "0", detect: "9.3 s" },
 ];
 
 const STACK = [
@@ -119,7 +119,7 @@ export default function AboutPage() {
         </Panel>
       </div>
 
-      <Panel title="Self-test results · npm run selftest · seed 42, 1 simulated hour, 39 injected faults">
+      <Panel title="Self-test results · npm run selftest · seed 42, 1 simulated hour, 26 injected faults">
         <div className="flex flex-col gap-3 p-3">
           <table className="w-full max-w-2xl text-[12px]">
             <thead>
@@ -143,17 +143,20 @@ export default function AboutPage() {
           </table>
           <ul className="flex list-disc flex-col gap-1 pl-4 text-[12px] text-muted">
             <li>
-              Detection is <span className="num text-text">3.7x faster</span> than fixed thresholds and catches every
-              injected fault.
+              Detection is <span className="num text-text">2.4x faster</span> than fixed thresholds and catches every
+              injected fault (also over 6 hours: 165 / 165, one 4-second false alarm).
             </li>
             <li>
-              Grouping turns <span className="num text-text">70</span> raw anomaly events into{" "}
-              <span className="num text-text">30</span> incidents (57% less noise); studio-wide faults grouped
-              correctly: <span className="num text-text">1/1</span> (9/9 over 6 hours).
+              Grouping turns <span className="num text-text">43</span> raw anomaly events into{" "}
+              <span className="num text-text">25</span> incidents (42% less noise; 48% over 6 hours); studio-wide
+              faults grouped correctly: <span className="num text-text">3/3</span> over 6 hours.
             </li>
             <li>
-              The outage forecast is <span className="text-warn">not</span> better than chance on this simulator (its
-              faults start at random, with no warning signs); the{" "}
+              The outage forecast is modestly better than chance:{" "}
+              <span className="num text-text">2.6-2.8x</span> within 5 minutes,{" "}
+              <span className="num text-text">1.4-1.7x</span> within 15, on runs its weights never saw. It can only
+              foresee faults that build up gradually (about half in this simulator);{" "}
+              <span className="text-warn">sudden faults cannot be predicted</span>. The{" "}
               <Link className={link} href="/forecast">backtest</Link> shows the numbers.
             </li>
           </ul>

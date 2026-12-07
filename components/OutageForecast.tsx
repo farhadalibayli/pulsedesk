@@ -27,10 +27,11 @@ import { Panel } from "./Panel";
 import { StatusBadge } from "./StatusBadge";
 
 const HORIZONS = FORECAST_CONFIG.horizonsMin;
-/** Backtest settings shown on screen (same as `npm run backtest`). */
-const BACKTEST = { seed: 42, hours: 6 };
-/** Results are kept for this browser tab, so revisiting the page is instant. */
-const BACKTEST_CACHE_KEY = `pulsedesk.forecastBacktest.${BACKTEST.seed}.${BACKTEST.hours}`;
+/** Backtest runs offered on screen (same as `npm run backtest -- --seed N`). Neither seed was used to learn the weights. */
+const BACKTEST_SEEDS = [42, 7] as const;
+const BACKTEST_HOURS = 6;
+/** Results are kept for this browser tab, so revisiting the page is instant ("v2": results now split gradual/sudden). */
+const cacheKey = (seed: number) => `pulsedesk.forecastBacktest.v2.${seed}.${BACKTEST_HOURS}`;
 
 const pct = (p: number) => `${Math.round(p * 100)}%`;
 
@@ -67,9 +68,12 @@ export function OutageForecast() {
       <div>
         <h1 className="text-[16px] font-semibold tracking-tight">Outage Forecast</h1>
         <p className="max-w-4xl text-[12px] text-muted">
-          Chance that a healthy table becomes degraded or down in the next 5, 15 and 30 minutes, from recent anomalies,
-          metric trends, traffic and recent incidents. A simple formula with weights in{" "}
-          <span className="num text-text">lib/forecast/config.ts</span>; no machine learning.
+          Chance that a healthy table becomes degraded or down in the next 5, 15 and 30 minutes, from warning signs in
+          its recent data (latency creeping up, bets per player dropping). A simple formula with weights in{" "}
+          <span className="num text-text">lib/forecast/config.ts</span>.{" "}
+          <span className="text-text">
+            Only faults that build up gradually can be foreseen; sudden faults give no warning and cannot be predicted.
+          </span>
           {forecast && (
             <>
               {" "}
@@ -269,33 +273,36 @@ function RiskList({ forecast }: { forecast: FloorForecast | null }) {
 
 // ---- Backtest ---------------------------------------------------------------------------------
 
-function loadCached(): BacktestResult | null {
+function loadCached(seed: number): BacktestResult | null {
   try {
-    const raw = sessionStorage.getItem(BACKTEST_CACHE_KEY);
+    const raw = sessionStorage.getItem(cacheKey(seed));
     return raw ? (JSON.parse(raw) as BacktestResult) : null;
   } catch {
     return null;
   }
 }
 
+const lead = (sec: number | null) => (sec === null ? "–" : `${(sec / 60).toFixed(1)} min`);
+
 function BacktestPanel() {
+  const [seed, setSeed] = useState<number>(BACKTEST_SEEDS[0]);
   const [result, setResult] = useState<BacktestResult | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
 
-  const run = () => {
+  const run = (forSeed: number) => {
     setError(null);
     setProgress(0);
     getLabClient()
-      .backtest(BACKTEST, (f) => {
+      .backtest({ seed: forSeed, hours: BACKTEST_HOURS }, (f) => {
         if (mounted.current) setProgress(f);
       })
       .then((r) => {
         if (!mounted.current) return;
         setResult(r);
         try {
-          sessionStorage.setItem(BACKTEST_CACHE_KEY, JSON.stringify(r));
+          sessionStorage.setItem(cacheKey(forSeed), JSON.stringify(r));
         } catch {
           /* storage full or blocked: the result still shows */
         }
@@ -308,35 +315,49 @@ function BacktestPanel() {
       });
   };
 
-  // Show the cached result, or run once on arrival.
+  // Show the cached result for the chosen seed, or run it.
   useEffect(() => {
     mounted.current = true;
-    const cached = loadCached();
-    if (cached) setResult(cached);
-    else run();
-    return () => {
+    const cached = loadCached(seed);
+    setResult(cached);
+    if (!cached) run(seed);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the seed changes
+  }, [seed]);
+  useEffect(
+    () => () => {
       mounted.current = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once on mount
-  }, []);
+    },
+    [],
+  );
 
   const running = progress !== null;
   const h15 = result?.horizons.find((h) => h.horizon === 15);
   const weak = h15 ? h15.lift < 1.2 : false;
+  const btn = "h-6 rounded-sm border px-2 text-[11px] disabled:opacity-40";
 
   return (
     <Panel
       title="Backtest: does it work?"
       right={
-        <span className="flex items-center gap-3">
-          <span className="num text-[11px] text-faint">
-            seed {BACKTEST.seed} · {BACKTEST.hours} simulated h
-          </span>
+        <span className="flex items-center gap-2">
+          <span className="text-[11px] text-faint">{BACKTEST_HOURS} simulated h · seed</span>
+          {BACKTEST_SEEDS.map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => setSeed(s)}
+              disabled={running}
+              aria-pressed={seed === s}
+              className={`${btn} num ${seed === s ? "border-accent text-text" : "border-line-strong text-muted hover:text-text"}`}
+            >
+              {s}
+            </button>
+          ))}
           <button
             type="button"
-            onClick={run}
+            onClick={() => run(seed)}
             disabled={running}
-            className="h-6 rounded-sm border border-line-strong px-2 text-[11px] text-muted hover:text-text disabled:opacity-40"
+            className={`${btn} ml-1 border-line-strong text-muted hover:text-text`}
           >
             {running ? "Running…" : "Run again"}
           </button>
@@ -347,7 +368,8 @@ function BacktestPanel() {
         {running && (
           <div>
             <div className="mb-1 text-[11px] text-faint">
-              Simulating {BACKTEST.hours} h of the floor and forecasting every 30 s… {Math.round((progress ?? 0) * 100)}%
+              Simulating {BACKTEST_HOURS} h of the floor (seed {seed}) and forecasting every 30 s…{" "}
+              {Math.round((progress ?? 0) * 100)}%
             </div>
             <div
               className="h-1.5 w-full overflow-hidden rounded-full bg-panel-2"
@@ -398,9 +420,7 @@ function BacktestPanel() {
                         {h.faultsWarned}/{h.faults}{" "}
                         <span className="text-faint">({pct(h.faultsWarned / Math.max(1, h.faults))})</span>
                       </td>
-                      <td className="whitespace-nowrap py-1.5 text-right">
-                        {h.avgWarningSec === null ? "–" : `${(h.avgWarningSec / 60).toFixed(1)} min`}
-                      </td>
+                      <td className="whitespace-nowrap py-1.5 text-right">{lead(h.avgWarningSec)}</td>
                       <td className="py-1.5 text-right">{pct(h.falseWarningRate)}</td>
                       <td className="whitespace-nowrap py-1.5 text-right">
                         {pct(h.highHitRate)} <span className="text-faint">vs</span> {pct(h.chanceRate)}
@@ -411,23 +431,71 @@ function BacktestPanel() {
                 </tbody>
               </table>
             </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[440px] text-[12px] [&_td]:pl-3 [&_th]:pl-3 [&_td:first-child]:pl-0 [&_th:first-child]:pl-0">
+                <caption className="pb-1 text-left text-[11px] text-muted">
+                  Faults warned, by how they started ({pct(result.gradualShare)} built up gradually)
+                </caption>
+                <thead>
+                  <tr className="border-b border-line text-[10px] uppercase tracking-wider text-faint">
+                    <th className="py-1 text-left font-normal">Horizon</th>
+                    <th className="py-1 text-right font-normal" title="Faults with a 2-10 min build-up: these leave signs to find">
+                      Gradual warned
+                    </th>
+                    <th className="py-1 text-right font-normal">Avg lead</th>
+                    <th className="py-1 text-right font-normal" title="Faults with no build-up: any warning before them is luck">
+                      Sudden warned
+                    </th>
+                    <th className="py-1 text-right font-normal">Avg lead</th>
+                  </tr>
+                </thead>
+                <tbody className="num">
+                  {result.horizons.map((h) => (
+                    <tr key={h.horizon} className="border-b border-line last:border-b-0">
+                      <td className="whitespace-nowrap py-1.5 font-sans text-muted">{h.horizon} min</td>
+                      <td className="whitespace-nowrap py-1.5 text-right">
+                        {h.gradual.faultsWarned}/{h.gradual.faults}{" "}
+                        <span className="text-faint">({pct(h.gradual.faultsWarned / Math.max(1, h.gradual.faults))})</span>
+                      </td>
+                      <td className="whitespace-nowrap py-1.5 text-right">{lead(h.gradual.avgWarningSec)}</td>
+                      <td className="whitespace-nowrap py-1.5 text-right text-muted">
+                        {h.sudden.faultsWarned}/{h.sudden.faults}{" "}
+                        <span className="text-faint">({pct(h.sudden.faultsWarned / Math.max(1, h.sudden.faults))})</span>
+                      </td>
+                      <td className="whitespace-nowrap py-1.5 text-right text-muted">{lead(h.sudden.avgWarningSec)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
             <p className="text-[11px] text-faint">
               {result.readings.toLocaleString("en-US")} healthy table readings (every {result.stepSec} s); high risk on{" "}
               {pct(result.highShare)} of them; {result.warningsPerTableHour.toFixed(1)} warnings per table per hour. Average
               15-min forecast {h15 ? pct(h15.meanForecast) : "–"}, actually seen {h15 ? pct(h15.chanceRate) : "–"}.
             </p>
-            <p className="text-[12px] text-muted">
-              <span className="text-text">Why it is weak here:</span> the simulator starts faults at random: every table has
-              the same small chance every second, with no build-up beforehand. Nothing in the data can predict them, so
-              warnings land about as often as chance, and tables that just had a problem get flagged although they are no
-              more likely to break again. Real stream faults often build up (latency creep, error trickles); this backtest
-              is the test the forecast must pass on real data before anyone relies on it.
-            </p>
+            <div className="flex flex-col gap-1.5 text-[12px] text-muted">
+              <p>
+                <span className="text-text">What it can and cannot predict.</span> In this simulator about half the
+                faults build up for 2 to 10 minutes before they hit: latency creeps up, bets per player slowly drop or
+                errors trickle in. Only these can be seen coming. Sudden faults give no sign at all, so they{" "}
+                <span className="text-text">cannot be predicted</span>; the few &quot;warned&quot; above were warned by
+                luck, because the table happened to be at high risk anyway.
+              </p>
+              <p>
+                <span className="text-text">Limits.</span> A build-up only crosses the high bar near its end, so warnings
+                come late (often a minute or two before) and many build-ups are missed. A trickle of errors is too small
+                to tell from normal noise, so that sign is switched off. Most warnings are still false alarms. Treat high
+                risk as &quot;watch this table&quot;, not as an alarm. Real data would need its own backtest before
+                anyone relies on it.
+              </p>
+            </div>
             <p className="text-[11px] text-faint">
               Real fault = injected by the simulator (the forecast never sees that log). Warning = risk turns high (≥{" "}
               {FORECAST_CONFIG.levels.high}x the normal rate) on a healthy table. Faults warned = high risk on that table at
-              some point in the horizon before the fault started; avg lead = how long before. Took{" "}
-              {(result.elapsedMs / 1000).toFixed(1)} s.
+              some point in the horizon before the fault started; avg lead = how long before. Weights were learned on a
+              different run (seed 1), so seeds 42 and 7 are unseen data. Took {(result.elapsedMs / 1000).toFixed(1)} s.
             </p>
           </>
         )}
@@ -471,14 +539,19 @@ studio     = 1 − Π (1 − P(table))`}
             {(Object.keys(w) as (keyof typeof w)[]).map((k) => (
               <tr key={k} className="border-b border-line last:border-b-0">
                 <td className="py-1 text-muted">{SIGN_LABEL[k]}</td>
-                <td className="num py-1 text-right text-text">{w[k]}</td>
+                <td className={`num py-1 text-right ${w[k] === 0 ? "text-faint" : "text-text"}`}>
+                  {w[k] === 0 ? "0 (off)" : w[k]}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
         <p className="text-[11px] text-faint">
           Levels: high ≥ {FORECAST_CONFIG.levels.high}x, elevated ≥ {FORECAST_CONFIG.levels.elevated}x the normal rate.
-          Weights are set by hand, not fitted. Tables already degraded are listed as affected, not forecast.
+          Weights are learned by one published rule on a separate training run (seed 1): a sign gets weight only if a
+          fault followed it at least 1.1x as often as without it (<span className="num">npm run fit-weights</span>). Signs
+          that only say &quot;this table had a problem recently&quot; did not help, so they are off. Tables already
+          degraded are listed as affected, not forecast.
         </p>
       </div>
     </Panel>

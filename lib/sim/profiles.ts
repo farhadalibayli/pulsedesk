@@ -88,3 +88,49 @@ export const FAULT_DURATION_SEC: Record<FaultKind, [number, number]> = {
   stalledRound: [40, 180],
   errorBurst: [10, 40],
 };
+
+/**
+ * Gradual faults: some faults give warning signs before they hit.
+ *
+ * Real outages are often preceded by something: a stream that slowly gets
+ * slower, a few failed bets, players betting less because something feels
+ * off. When a random fault is drawn, a share of them (`share`) first go
+ * through a "build-up" of 2 to 10 minutes; the fault itself starts when the
+ * build-up ends. The rest start suddenly, with no warning at all.
+ *
+ * During the build-up the effect grows in a straight line from nothing to
+ * the maximum below. The sizes are deliberately small: big enough to show in
+ * a trend, mostly too small for the detector to flag on its own.
+ *
+ * Only random faults get a build-up. Replay Lab scenarios stay as planned.
+ * Set `share` to 0 to get the old behaviour back (all faults sudden).
+ */
+export type BuildUpKind = "latencyCreep" | "errorTrickle" | "betsDrop";
+
+export const BUILD_UP = {
+  /**
+   * Share of random faults that build up gradually (0..1). Applies to
+   * single-table faults and to studio-wide lags (whose build-up is latency
+   * creeping up on every table of the studio at once).
+   */
+  share: 0.5,
+
+  /** Build-up length in seconds [min, max]: 2 to 10 minutes. */
+  durationSec: [120, 600] as [number, number],
+
+  /** Which build-up comes before which fault. */
+  kindFor: {
+    streamLag: "latencyCreep", // the stream gets slowly slower, then lags badly
+    errorBurst: "errorTrickle", // a few errors, then a burst
+    stalledRound: "betsDrop", // players bet less and less, then the round stalls
+  } as Record<FaultKind, BuildUpKind>,
+
+  /** Latency creep: latency rises by up to this share (0.35 = +35%) by the end. */
+  latencyCreepMax: 0.35,
+
+  /** Error trickle: errors rise to this many times the normal rate by the end. */
+  errorTrickleTimes: 4,
+
+  /** Bets drop: bets per player fall by up to this share (0.25 = -25%) by the end. */
+  betsDropMax: 0.25,
+};

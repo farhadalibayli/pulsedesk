@@ -32,6 +32,24 @@ export function formatBacktest(r: BacktestResult): string {
     );
   }
   lines.push("");
+  lines.push(`Faults warned, by how they started (${Math.round(r.gradualShare * 100)}% of faults built up gradually)`);
+  lines.push("Horizon  Gradual warned  Avg warning   Sudden warned  Avg warning");
+  lines.push("-".repeat(66));
+  const share = (o: { faults: number; faultsWarned: number }) =>
+    `${o.faultsWarned}/${o.faults} ${pct(o.faultsWarned / Math.max(1, o.faults)).trim()}`;
+  const lead = (sec: number | null) => (sec === null ? "-" : `${(sec / 60).toFixed(1)} min`);
+  for (const h of r.horizons) {
+    lines.push(
+      [
+        `${h.horizon} min`.padEnd(7),
+        share(h.gradual).padStart(15),
+        lead(h.gradual.avgWarningSec).padStart(12),
+        share(h.sudden).padStart(15),
+        lead(h.sudden.avgWarningSec).padStart(12),
+      ].join(" "),
+    );
+  }
+  lines.push("");
   lines.push(`Verdict: ${r.verdict}`);
   return lines.join("\n");
 }

@@ -3,7 +3,8 @@
  * per table and per studio for the next 5, 15 and 30 minutes.
  *
  * The formula and all weights are in config.ts (read that first). This file:
- *   1. measures the warning signs (x1..x8) for each table,
+ *   1. measures the warning signs (x1..x8) for each table (all of them, even
+ *      those switched off with weight 0, so the weight fit can re-check them),
  *   2. learns the floor's normal degradation rate,
  *   3. applies the formula,
  *   4. writes a plain-language explanation from the numbers only.
@@ -82,6 +83,11 @@ export interface TableForecast {
   level: RiskLevel;
   /** P(new degradation within H minutes), 0..1, per horizon. Null when affected now. */
   risk: Record<Horizon, number> | null;
+  /**
+   * Every sign present, strongest first. Includes signs whose weight is 0
+   * (switched off: multiplier 1, never shown in the explanation), because the
+   * weight fit (fit.ts) needs to measure them too.
+   */
   signs: Sign[];
   explanation: string;
 }

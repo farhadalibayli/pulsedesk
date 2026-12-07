@@ -15,11 +15,15 @@
  * 3. Game profiles  Each game type has its own normal ranges (profiles.ts).
  * 4. Faults         Rarely, a table gets a fault: stream lag, a stalled round
  *                   or an error burst. Occasionally a whole studio lags.
+ * 5. Build-ups      About half of the random faults are "gradual": for 2-10
+ *                   minutes before they hit, latency creeps up, errors
+ *                   trickle in or bets per player slowly drop (BUILD_UP in
+ *                   profiles.ts). The rest are sudden, with no warning.
  *
  * Scenarios (Replay Lab) switch the random faults off (`randomFaults: false`)
  * and plan exact faults instead with `scheduleFault()`.
  */
-import { FAULT_DURATION_SEC, GAME_PROFILES, SIM_CONFIG, type FaultKind } from "./profiles";
+import { BUILD_UP, FAULT_DURATION_SEC, GAME_PROFILES, SIM_CONFIG, type BuildUpKind, type FaultKind } from "./profiles";
 import { chance, clamp, gaussian, pick, poisson, random, uniform } from "./random";
 import { TABLES, STUDIOS } from "./roster";
 import type { TableInfo, TelemetrySample } from "./types";
@@ -37,6 +41,12 @@ export interface InjectedFault {
   startTs: number;
   endTs: number;
   severity: number;
+  /** "gradual" = it had a build-up first; "sudden" = it started with no warning. */
+  onset: "gradual" | "sudden";
+  /** When the build-up began (gradual faults only), else null. */
+  buildUpStartTs: number | null;
+  /** What the build-up looked like (gradual faults only), else null. */
+  buildUpKind: BuildUpKind | null;
 }
 
 /** A fault currently affecting a table. */
@@ -50,6 +60,17 @@ interface ActiveFault {
    * Stalled round: not used (a stalled round simply stops).
    */
   severity: number;
+}
+
+/**
+ * A build-up in progress: warning signs grow until `endSec`, then the fault
+ * stored in `then` starts.
+ */
+interface BuildUp {
+  kind: BuildUpKind;
+  startSec: number;
+  endSec: number;
+  then: { kind: FaultKind; durationSec: number; severity: number; studioWide: boolean };
 }
 
 /** A fault planned in advance by a scenario. */
@@ -84,6 +105,8 @@ interface TableState {
   /** Players that left because of a bad experience; recovers slowly. 0..1 */
   playerPenalty: number;
   fault: ActiveFault | null;
+  /** Build-up before a gradual fault (no fault is active during it). */
+  buildUp: BuildUp | null;
 }
 
 export class SimulationEngine {
@@ -115,6 +138,7 @@ export class SimulationEngine {
         lastRoundDuration: roundTarget,
         playerPenalty: 0,
         fault: null,
+        buildUp: null,
       };
     });
   }
@@ -148,8 +172,9 @@ export class SimulationEngine {
     for (const p of due) {
       const state = this.states.find((s) => s.info.id === p.tableId);
       if (!state) continue;
+      state.buildUp = null;
       state.fault = { kind: p.kind, startSec: nowSec, endSec: nowSec + p.durationSec, severity: p.severity };
-      this.logFault(state, p.studioWide ?? false);
+      this.logFault(state, p.studioWide ?? false, null);
     }
   }
 
@@ -159,10 +184,14 @@ export class SimulationEngine {
       if (!chance(SIM_CONFIG.studioFaultChancePerSec)) continue;
       const duration = uniform(...FAULT_DURATION_SEC.streamLag);
       const severity = uniform(3, 10);
+      // Gradual or sudden? One draw for the whole studio: the same network
+      // problem builds up on all its tables together.
+      const buildUpSec = this.drawBuildUp();
       for (const state of this.states) {
-        if (state.info.studio === studio && !state.fault) {
-          state.fault = { kind: "streamLag", startSec: nowSec, endSec: nowSec + duration, severity };
-          this.logFault(state, true);
+        if (state.info.studio === studio && !state.fault && !state.buildUp) {
+          const then = { kind: "streamLag" as const, durationSec: duration, severity, studioWide: true };
+          if (buildUpSec) state.buildUp = { kind: BUILD_UP.kindFor.streamLag, startSec: nowSec, endSec: nowSec + buildUpSec, then };
+          else this.startFault(state, nowSec, then, null);
         }
       }
     }
@@ -173,17 +202,40 @@ export class SimulationEngine {
     if (state.fault && nowSec >= state.fault.endSec) {
       state.fault = null;
     }
-    if (this.randomFaults && !state.fault && chance(SIM_CONFIG.faultChancePerSec)) {
+    // A build-up that has run its course turns into the real fault.
+    if (state.buildUp && nowSec >= state.buildUp.endSec) {
+      const b = state.buildUp;
+      state.buildUp = null;
+      this.startFault(state, nowSec, b.then, b);
+    }
+    if (this.randomFaults && !state.fault && !state.buildUp && chance(SIM_CONFIG.faultChancePerSec)) {
       const kind = pick<FaultKind>(["streamLag", "stalledRound", "errorBurst"]);
       const duration = uniform(...FAULT_DURATION_SEC[kind]);
       // Squaring a 0..1 random number makes mild faults more common than severe ones.
       const severity = kind === "streamLag" ? 2 + random() ** 2 * 10 : 1;
-      state.fault = { kind, startSec: nowSec, endSec: nowSec + duration, severity };
-      this.logFault(state, false);
+      const then = { kind, durationSec: duration, severity, studioWide: false };
+      const buildUpSec = this.drawBuildUp();
+      if (buildUpSec) state.buildUp = { kind: BUILD_UP.kindFor[kind], startSec: nowSec, endSec: nowSec + buildUpSec, then };
+      else this.startFault(state, nowSec, then, null);
     }
   }
 
-  private logFault(state: TableState, studioWide: boolean): void {
+  /**
+   * Decide whether a new random fault builds up first. Returns the build-up
+   * length in seconds, or 0 for a sudden fault. (When BUILD_UP.share is 0 no
+   * random number is drawn, so runs match the old all-sudden simulator.)
+   */
+  private drawBuildUp(): number {
+    if (BUILD_UP.share <= 0 || !chance(BUILD_UP.share)) return 0;
+    return Math.round(uniform(...BUILD_UP.durationSec));
+  }
+
+  private startFault(state: TableState, nowSec: number, f: BuildUp["then"], from: BuildUp | null): void {
+    state.fault = { kind: f.kind, startSec: nowSec, endSec: nowSec + f.durationSec, severity: f.severity };
+    this.logFault(state, f.studioWide, from);
+  }
+
+  private logFault(state: TableState, studioWide: boolean, from: BuildUp | null): void {
     if (!this.recordFaults || !state.fault) return;
     const f = state.fault;
     this.faultLog.push({
@@ -193,7 +245,20 @@ export class SimulationEngine {
       startTs: Math.round(f.startSec * 1000),
       endTs: Math.round(f.endSec * 1000),
       severity: f.severity,
+      onset: from ? "gradual" : "sudden",
+      buildUpStartTs: from ? Math.round(from.startSec * 1000) : null,
+      buildUpKind: from?.kind ?? null,
     });
+  }
+
+  /**
+   * How far a build-up has come, 0..1 (0 = just started, 1 = the fault is
+   * about to hit), or 0 when there is none of this kind.
+   */
+  private buildUpLevel(state: TableState, kind: BuildUpKind, nowSec: number): number {
+    const b = state.buildUp;
+    if (!b || b.kind !== kind) return 0;
+    return clamp((nowSec - b.startSec) / (b.endSec - b.startSec), 0, 1);
   }
 
   /**
@@ -249,6 +314,8 @@ export class SimulationEngine {
     if (isLagging && fault) {
       latency *= 1 + (fault.severity - 1) * envelope;
     }
+    // Build-up before a lag: the stream gets slowly slower.
+    latency *= 1 + BUILD_UP.latencyCreepMax * this.buildUpLevel(state, "latencyCreep", nowSec);
     latency = Math.max(40, latency);
 
     // --- Round timing ----------------------------------------------------
@@ -267,6 +334,8 @@ export class SimulationEngine {
     let betTarget = state.players * profile.betsPerPlayerPerMin;
     if (isStalled) betTarget *= 1 - 0.95 * envelope; // betting is closed while stuck
     if (isLagging) betTarget *= 1 - 0.3 * envelope; // laggy video, fewer bets
+    // Build-up before a stall: same players, fewer bets each.
+    betTarget *= 1 - BUILD_UP.betsDropMax * this.buildUpLevel(state, "betsDrop", nowSec);
     state.betsPerMinute += (betTarget - state.betsPerMinute) * 0.15;
     const bets = Math.max(0, state.betsPerMinute * (1 + gaussian(0, 0.04)));
 
@@ -274,6 +343,8 @@ export class SimulationEngine {
     let errorRate = profile.baseErrorRate;
     if (isErrorBurst && fault) errorRate += uniform(0.4, 2.5) * fault.severity * envelope;
     if (isLagging) errorRate += 0.05 * envelope; // timeouts during lag
+    // Build-up before a burst: a slowly growing trickle of errors.
+    errorRate += profile.baseErrorRate * (BUILD_UP.errorTrickleTimes - 1) * this.buildUpLevel(state, "errorTrickle", nowSec);
 
     return {
       tableId: state.info.id,

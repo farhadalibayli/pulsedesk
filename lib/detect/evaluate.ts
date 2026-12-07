@@ -21,7 +21,9 @@
  * False alarm     an episode that overlaps no fault on that table (a fault's
  *                 window here extends 90 s past its end, because e.g. a round
  *                 that was stalled still reports its long duration until the
- *                 next round finishes).
+ *                 next round finishes). For a gradual fault the window also
+ *                 starts earlier, at its build-up: flagging the build-up is
+ *                 an early catch, not a false alarm.
  *
  * Pure logic: runs in Node (self-test) and in a Web Worker (Detector Tuning).
  */
@@ -171,7 +173,9 @@ export function scoreEpisodes(run: EvalRun, eps: Episode[], includeTable: (table
   }
 
   const isExplained = (e: Episode) =>
-    run.allFaults.some((f) => f.tableId === e.tableId && overlaps(e, f.startTs, f.endTs + EVAL_CONFIG.falseAlarmGraceMs));
+    run.allFaults.some(
+      (f) => f.tableId === e.tableId && overlaps(e, f.buildUpStartTs ?? f.startTs, f.endTs + EVAL_CONFIG.falseAlarmGraceMs),
+    );
   const falseAlarms = eps.filter(
     (e) => includeTable(e.tableId) && e.start >= run.measureStart && e.start < run.measureEnd && !isExplained(e),
   ).length;

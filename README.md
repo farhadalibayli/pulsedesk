@@ -61,7 +61,7 @@ components/*  React UI (Live Floor, Table Detail, top bar, ...)
 | `lib/incidents/` | Groups anomaly events into incidents: grouping, severity/impact, summaries, lifecycle, localStorage |
 | `lib/telemetry/` | Browser-side store, React provider/hooks (telemetry, incidents, profiles) |
 | `lib/lab/` | Detector Tuning evaluation, Replay Lab and forecast backtest jobs: scenarios, replay, report, their own Web Worker |
-| `lib/forecast/` | Outage Forecast: formula and weights (`config.ts`), model, backtest |
+| `lib/forecast/` | Outage Forecast: formula and weights (`config.ts`), model, backtest, weight fit (`fit.ts`) |
 | `docs/screenshots/` | README screenshots |
 | `.github/workflows/` | Build and deploy to GitHub Pages |
 | `components/` | UI building blocks |
@@ -79,6 +79,19 @@ components/*  React UI (Live Floor, Table Detail, top bar, ...)
 | Stalled round | Round never finishes, so round duration climbs and betting stops |
 | Error burst | Error count jumps for 10 to 40 s |
 | Studio-wide lag | Every table in one studio lags at once (rare) |
+
+**Gradual vs sudden.** About half of the random faults build up first: for 2 to
+10 minutes before they hit, a small warning sign grows steadily (`BUILD_UP` in
+`lib/sim/profiles.ts`). The rest start suddenly, with no warning.
+
+| Fault | Build-up before it (gradual faults only) |
+| --- | --- |
+| Stream lag (also studio-wide) | Latency creeps up, to +35% |
+| Stalled round | Bets per player slowly drop, to -25% |
+| Error burst | A trickle of errors, up to 4x the normal rate |
+
+The build-ups are deliberately small: the detector never flagged one on its
+own in the backtests. Set `BUILD_UP.share = 0` to make every fault sudden again.
 
 Tune frequency and severity in `lib/sim/profiles.ts`.
 
@@ -121,26 +134,35 @@ Hard limits (safety net):
 npm run selftest                         # seed 42, 1 simulated hour (+ 6 h forecast backtest)
 npm run selftest -- --seed 7 --hours 4   # other runs
 npm run backtest                         # forecast backtest only (seed 42, 6 h)
+npm run backtest -- --seed 7             # the second backtest seed
+npm run fit-weights                      # re-learn the forecast weights (training seed 1)
 ```
 
 It runs the simulator and detector together in Node and compares fixed
 thresholds, adaptive only, and adaptive + limits against the simulator's log
-of injected faults. Seed 42, 1 hour:
+of injected faults. Seed 42, 1 hour (26 faults):
 
 | Method | Caught | Missed | False alarms | Avg time to detect |
 | --- | --- | --- | --- | --- |
-| Fixed thresholds | 38 / 39 | 1 | 0 | 22.8 s |
-| Adaptive only | 39 / 39 | 0 | 0 | 6.5 s |
-| Adaptive + limits (used by the app) | 39 / 39 | 0 | 0 | 6.2 s |
+| Fixed thresholds | 22 / 26 | 4 | 0 | 22.2 s |
+| Adaptive only | 26 / 26 | 0 | 0 | 9.9 s |
+| Adaptive + limits (used by the app) | 26 / 26 | 0 | 0 | 9.3 s |
+
+Longer runs: seed 42, 6 h: adaptive + limits caught 165 / 165 (fixed
+thresholds 157), 1 false alarm (a 4-second flag), 8.7 s vs 21.1 s. Seed 7, 6 h:
+239 / 239 (fixed 227), 1 false alarm, 7.2 s vs 17.9 s.
+
+A detection during a gradual fault's build-up counts as an early catch, not a
+false alarm (`lib/detect/evaluate.ts`).
 
 It also feeds the incident engine and reports noise reduction and
 studio-wide grouping:
 
 | Run | Raw anomaly events | Incidents | Noise reduction | Studio-wide faults grouped |
 | --- | --- | --- | --- | --- |
-| Seed 42, 1 h | 70 | 30 | 57% | 1 / 1 |
-| Seed 42, 6 h | 427 | 179 | 58% | 9 / 9 |
-| Seed 7, 6 h | 379 | 173 | 54% | 6 / 6 (plus 1 studio incident from 4 unrelated faults that started within 30 s) |
+| Seed 42, 1 h | 43 | 25 | 42% | 0 / 0 (none in this hour) |
+| Seed 42, 6 h | 280 | 146 | 48% | 3 / 3 |
+| Seed 7, 6 h | 418 | 149 | 64% | 13 / 13 (plus 1 studio incident from unrelated faults that started within 30 s) |
 
 ### Incidents (`lib/incidents/`)
 
@@ -214,8 +236,8 @@ roulette, all metrics:
 
 | Sensitivity (sigma) | 2 | 3 | 4 (default) | 8 | 10 | 12 |
 | --- | --- | --- | --- | --- | --- | --- |
-| False alarms | 341 | 5 | 0 | 0 | 0 | 0 |
-| Missed faults | 0 | 0 | 0 | 1 | 5 | 9 |
+| False alarms | 264 | 7 | 0 | 0 | 0 | 0 |
+| Missed faults (of 12) | 0 | 0 | 0 | 1 | 2 | 5 |
 
 ### Replay Lab (screen `/replay`)
 
@@ -256,11 +278,13 @@ time-to-detect table, incidents, timeline and method notes.
 For each healthy table: the chance it becomes degraded or down in the next 5,
 15 and 30 minutes; for each studio: the chance at least one of its tables
 does. Ranked list, studio heatmap, and a reason per table built from the
-numbers (e.g. *"Latency up 42% in 10 min and 2 anomalies in the last 15 min:
-2.4x the normal rate."*).
+numbers (e.g. *"Latency up 33% in 10 min (241 -> 321 ms): 2.2x the normal
+rate."*).
 
-The model is a simple hazard formula, no machine learning (all weights in
-`lib/forecast/config.ts`):
+**Only faults that build up gradually can be foreseen. Sudden faults give no
+warning sign and cannot be predicted**; the screen says so next to the numbers.
+
+The model is a simple hazard formula (all weights in `lib/forecast/config.ts`):
 
 ```
 multiplier = exp(w1*x1 + ... + w8*x8)          (max 8x)
@@ -269,32 +293,68 @@ P(H min)   = 1 - exp(-rate x H)
 studio     = 1 - product of (1 - P(table))
 ```
 
-Warning signs (x): anomalies in the last 15 min, latency rise over 10 min,
-errors above normal, drop in bets per player, a metric recently unusual,
-incident on the table or studio-wide incident in the last 30 min, and traffic
-(time of day) against table capacity. Weights are set by hand, not fitted.
+Warning signs (x): latency rise over 10 min, drop in bets per player over 10
+min, a metric unusual in the last minute, errors above normal, anomalies or
+incidents on the table in the last 15 to 30 min, a studio-wide incident, and
+traffic against table capacity.
 
-**Backtest** (`backtest.ts`, also on the screen): simulator + detector +
-incident engine for 6 h on seed 42, forecast every 30 s, compared with the
+**Where the weights come from.** Not picked by hand. One published rule
+(`lib/forecast/fit.ts`, `npm run fit-weights`) learns each weight on a
+*training* run (seed 1, 6 h) that the backtest never uses:
+
+```
+ratio  = how much more often a new fault followed within 15 min with the sign than without it
+weight = ln(ratio) / (average x when present),   or 0 (off) if ratio < 1.1
+```
+
+| Sign | Ratio on training run | Weight |
+| --- | --- | --- |
+| Bets per player dropping | 1.98 | 5.94 |
+| Latency rising | 1.41 | 3.53 |
+| Metric unusual in the last minute | 1.21 | 0.32 |
+| Anomalies on this table in the last 15 min | 1.03 | 0 (off) |
+| Incident on this table in the last 30 min | 1.03 | 0 (off) |
+| Studio-wide incident in the last 30 min | 1.02 | 0 (off) |
+| Errors above normal | 0.75 | 0 (off) |
+| Traffic above 60% of capacity | 0.92 | 0 (off) |
+
+A table that recently had a problem is **not** more likely to have a new one,
+so those signs no longer raise the risk.
+
+**Backtest** (`backtest.ts`, also on the screen, seed 42 or 7): simulator +
+detector + incident engine for 6 h, forecast every 30 s, compared with the
 simulator's log of injected faults. A warning = risk turns "high" (2x the
-normal rate) on a healthy table.
+normal rate) on a healthy table. Lift = how much more often a high-risk
+reading was followed by a fault than any healthy moment (1.0 = guessing).
 
-| Horizon | Faults warned | Avg lead | False warnings | Hit rate vs chance | Lift |
-| --- | --- | --- | --- | --- | --- |
-| 5 min | 75 / 197 (38%) | 4.3 min | 90% | 11% vs 14% | 0.76 |
-| 15 min | 113 / 197 (57%) | 12.1 min | 68% | 31% vs 38% | 0.81 |
-| 30 min | 144 / 197 (73%) | 23.4 min | 42% | 55% vs 63% | 0.87 |
+| Seed | Horizon | Faults warned | Avg lead | False warnings | Hit rate vs chance | Lift |
+| --- | --- | --- | --- | --- | --- | --- |
+| 42 | 5 min | 24 / 135 (18%) | 1.2 min | 73% | 26% vs 9% | 2.78 |
+| 42 | 15 min | 40 / 135 (30%) | 5.5 min | 59% | 44% vs 26% | 1.65 |
+| 42 | 30 min | 55 / 135 (41%) | 11.8 min | 45% | 59% vs 46% | 1.28 |
+| 7 | 5 min | 35 / 198 (18%) | 2.0 min | 69% | 36% vs 14% | 2.58 |
+| 7 | 15 min | 57 / 198 (29%) | 7.6 min | 55% | 51% vs 37% | 1.38 |
+| 7 | 30 min | 85 / 198 (43%) | 16.3 min | 37% | 66% vs 62% | 1.06 |
 
-**Honest verdict: weak.** A high-risk warning is followed by a fault *less*
-often than a random healthy moment is (lift below 1; seed 7 gives about 1.0).
-The reason is the simulator: faults start at random (every table has the same
-small chance every second, with no build-up), so nothing in the data can
-predict them, and tables that just had a problem are flagged although they are
-no more likely to break again. Checked sign by sign: none of the eight signs
-has a lift above about 1.05. Real stream failures often build up (latency
-creep, error trickles); the forecast machinery and this backtest are ready to
-be judged on such data, but on this simulator the forecast should be read as
-a watch list of recently troubled tables, not a prediction.
+Split by how the fault started (15-min horizon):
+
+| Seed | Gradual faults warned | Avg lead | Sudden faults warned (luck) |
+| --- | --- | --- | --- |
+| 42 | 22 / 59 (37%) | 2.4 min | 18 / 76 (24%) |
+| 7 | 36 / 97 (37%) | 6.6 min | 21 / 101 (21%) |
+
+**Honest verdict: modest.** With hand-set weights (and the same simulator) the
+forecast was no better than chance (15-min lift 0.89 on seed 42, 0.86 on seed
+7), because the signs that matter were too weak to ever reach "high". With the
+learned weights, on seeds it never saw, a high-risk warning is followed by a
+fault 2.6 to 2.8 times as often as chance within 5 minutes, 1.4 to 1.7 times
+within 15. The skill fades at 30 minutes, because build-ups last at most 10.
+
+Limits: it warns about a third of gradual faults, often only a minute or two
+ahead, because a build-up crosses the high bar near its end; error trickles
+are too small to tell from noise; most warnings are still false alarms; the
+"sudden faults warned" are luck, not skill. On this simulator the forecast is
+a watch list, not an alarm, and real data would need its own backtest.
 
 ### About (screen `/about`)
 

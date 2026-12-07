@@ -18,6 +18,10 @@
  *   False warning rate share of warnings NOT followed by a fault within H.
  *   Faults warned      share of real faults that had a high-risk level on
  *                      their table at some point in the H minutes before.
+ *                      Shown separately for gradual faults (with a build-up,
+ *                      see BUILD_UP in lib/sim/profiles.ts) and sudden ones.
+ *                      Only gradual faults leave signs to find; a sudden fault
+ *                      can only be "warned" by luck.
  *   Warning time       for warned faults: fault start minus the first high
  *                      reading in that window (average).
  *   Chance rate        how often ANY healthy moment is followed by a fault
@@ -31,12 +35,12 @@ import { AnomalyDetector } from "@/lib/detect/detector";
 import { defaultSettings } from "@/lib/detect/settings";
 import type { AnomalyEvent, DetectionFrame } from "@/lib/detect/types";
 import { IncidentEngine } from "@/lib/incidents/engine";
-import { SimulationEngine } from "@/lib/sim/engine";
+import { SimulationEngine, type InjectedFault } from "@/lib/sim/engine";
 import { seedRandom } from "@/lib/sim/random";
 import { TABLES } from "@/lib/sim/roster";
 import type { TelemetrySample } from "@/lib/sim/types";
 import { FORECAST_CONFIG, type Horizon } from "./config";
-import { forecastFloor, type TableInput } from "./model";
+import { forecastFloor, type TableForecast, type TableInput } from "./model";
 
 export const BACKTEST_CONFIG = {
   seed: 42,
@@ -50,6 +54,14 @@ export const BACKTEST_CONFIG = {
   startTs: Date.UTC(2026, 0, 1, 0, 0, 0),
 };
 
+/** Faults warned, for one kind of onset. */
+export interface OnsetScore {
+  faults: number;
+  faultsWarned: number;
+  /** Average warning time in seconds for warned faults (null if none). */
+  avgWarningSec: number | null;
+}
+
 export interface HorizonScore {
   horizon: Horizon;
   /** Real faults scored. */
@@ -57,6 +69,10 @@ export interface HorizonScore {
   faultsWarned: number;
   /** Average warning time in seconds for warned faults (null if none). */
   avgWarningSec: number | null;
+  /** The same, only for faults that built up gradually (these CAN be foreseen). */
+  gradual: OnsetScore;
+  /** The same, only for sudden faults (these cannot: they give no warning). */
+  sudden: OnsetScore;
   warnings: number;
   warningsCorrect: number;
   /** 0..1 */
@@ -78,6 +94,8 @@ export interface BacktestResult {
   readings: number;
   /** Share of readings at "high". */
   highShare: number;
+  /** Share of the scored faults that built up gradually (the rest were sudden). */
+  gradualShare: number;
   /** Warnings per table per hour. */
   warningsPerTableHour: number;
   horizons: HorizonScore[];
@@ -94,13 +112,21 @@ interface Reading {
   p: Record<Horizon, number>;
 }
 
-export function runForecastBacktest(
-  options: { seed?: number; hours?: number; onProgress?: (fraction: number) => void } = {},
-): BacktestResult {
+/**
+ * Run the simulator, detector and incident engine for N hours and call
+ * `onReading` with the forecast of every table every `stepSec` seconds, once a
+ * full history exists and while the longest horizon still fits. Shared by the
+ * backtest (below) and the weight fit (fit.ts), so both see exactly the same
+ * forecasts.
+ */
+export function simulateForecasts(options: {
+  seed: number;
+  hours: number;
+  onReading: (tableIndex: number, now: number, forecast: TableForecast) => void;
+  onProgress?: (fraction: number) => void;
+}): { faults: InjectedFault[]; readFromTs: number; readToTs: number } {
   const B = BACKTEST_CONFIG;
-  const seed = options.seed ?? B.seed;
-  const hours = options.hours ?? B.hours;
-  const started = Date.now();
+  const { seed, hours } = options;
 
   seedRandom(seed);
   const engine = new SimulationEngine(TABLES, { recordFaults: true });
@@ -125,8 +151,6 @@ export function runForecastBacktest(
   // Readings: once a full history exists, until the longest horizon still fits.
   const readFrom = B.historySec;
   const readTo = totalSec - longest;
-  const readings: Reading[][] = TABLES.map(() => []);
-  const wasHigh = TABLES.map(() => false);
 
   for (let t = 0; t < totalSec; t++) {
     const now = B.startTs + t * 1000;
@@ -171,27 +195,56 @@ export function runForecastBacktest(
           startedTs: i.startedTs,
         }));
       const fc = forecastFloor({ now, tables, incidents: recentIncidents });
-      for (const tf of fc.tables) {
-        const i = index.get(tf.info.id)!;
-        if (tf.state !== "forecast" || !tf.risk) {
-          wasHigh[i] = false;
-          continue;
-        }
-        const high = tf.level === "high";
-        readings[i].push({ ts: now, high, rising: high && !wasHigh[i], p: tf.risk });
-        wasHigh[i] = high;
-      }
+      for (const tf of fc.tables) options.onReading(index.get(tf.info.id)!, now, tf);
     }
 
     if (options.onProgress && t % 600 === 0) options.onProgress(t / totalSec);
   }
 
+  return {
+    faults: engine.faultLog,
+    readFromTs: B.startTs + readFrom * 1000,
+    readToTs: B.startTs + readTo * 1000,
+  };
+}
+
+export function runForecastBacktest(
+  options: { seed?: number; hours?: number; onProgress?: (fraction: number) => void } = {},
+): BacktestResult {
+  const B = BACKTEST_CONFIG;
+  const seed = options.seed ?? B.seed;
+  const hours = options.hours ?? B.hours;
+  const started = Date.now();
+  const index = new Map(TABLES.map((t, i) => [t.id, i]));
+  const readings: Reading[][] = TABLES.map(() => []);
+  const wasHigh = TABLES.map(() => false);
+
+  const run = simulateForecasts({
+    seed,
+    hours,
+    onProgress: options.onProgress,
+    onReading: (i, now, tf) => {
+      if (tf.state !== "forecast" || !tf.risk) {
+        wasHigh[i] = false;
+        return;
+      }
+      const high = tf.level === "high";
+      readings[i].push({ ts: now, high, rising: high && !wasHigh[i], p: tf.risk });
+      wasHigh[i] = high;
+    },
+  });
+  const longest = Math.max(...FORECAST_CONFIG.horizonsMin) * 60;
+
   // ---- Scoring ------------------------------------------------------------------------
   const faultStarts: number[][] = TABLES.map(() => []);
-  for (const f of engine.faultLog) faultStarts[index.get(f.tableId)!].push(f.startTs);
+  const faultsByTable: InjectedFault[][] = TABLES.map(() => []);
+  for (const f of run.faults) {
+    faultStarts[index.get(f.tableId)!].push(f.startTs);
+    faultsByTable[index.get(f.tableId)!].push(f);
+  }
   // Faults scored: those whose whole look-back window lies inside the reading period.
-  const scoredFrom = B.startTs + (readFrom + longest) * 1000;
-  const scoredTo = B.startTs + readTo * 1000;
+  const scoredFrom = run.readFromTs + longest * 1000;
+  const scoredTo = run.readToTs;
 
   const horizons: HorizonScore[] = FORECAST_CONFIG.horizonsMin.map((h) => {
     const hMs = h * 60 * 1000;
@@ -202,9 +255,8 @@ export function runForecastBacktest(
     let warnings = 0;
     let warningsCorrect = 0;
     let pSum = 0;
-    let faults = 0;
-    let warned = 0;
-    let warnSum = 0;
+    // Warned faults, split by how they started (gradual build-up vs sudden).
+    const byOnset = { gradual: { faults: 0, warned: 0, warnSum: 0 }, sudden: { faults: 0, warned: 0, warnSum: 0 } };
 
     readings.forEach((list, i) => {
       const starts = faultStarts[i];
@@ -223,24 +275,35 @@ export function runForecastBacktest(
           if (hit) warningsCorrect += 1;
         }
       }
-      for (const s of starts) {
+      for (const f of faultsByTable[i]) {
+        const s = f.startTs;
         if (s < scoredFrom || s > scoredTo) continue;
-        faults += 1;
+        const o = byOnset[f.onset];
+        o.faults += 1;
         const first = list.find((r) => r.high && r.ts >= s - hMs && r.ts < s);
         if (first) {
-          warned += 1;
-          warnSum += (s - first.ts) / 1000;
+          o.warned += 1;
+          o.warnSum += (s - first.ts) / 1000;
         }
       }
     });
 
     const chanceRate = all ? allHit / all : 0;
     const highHitRate = high ? highHit / high : 0;
+    const g = byOnset.gradual;
+    const u = byOnset.sudden;
+    const onsetScore = (o: typeof g): OnsetScore => ({
+      faults: o.faults,
+      faultsWarned: o.warned,
+      avgWarningSec: o.warned ? o.warnSum / o.warned : null,
+    });
     return {
       horizon: h,
-      faults,
-      faultsWarned: warned,
-      avgWarningSec: warned ? warnSum / warned : null,
+      faults: g.faults + u.faults,
+      faultsWarned: g.warned + u.warned,
+      avgWarningSec: g.warned + u.warned ? (g.warnSum + u.warnSum) / (g.warned + u.warned) : null,
+      gradual: onsetScore(g),
+      sudden: onsetScore(u),
       warnings,
       warningsCorrect,
       falseWarningRate: warnings ? 1 - warningsCorrect / warnings : 0,
@@ -254,6 +317,7 @@ export function runForecastBacktest(
   const readingsTotal = readings.reduce((n, l) => n + l.length, 0);
   const highTotal = readings.reduce((n, l) => n + l.filter((r) => r.high).length, 0);
   const tableHours = (readingsTotal * B.stepSec) / 3600;
+  const scored = run.faults.filter((f) => f.startTs >= scoredFrom && f.startTs <= scoredTo);
   const warningsTotal = horizons[0].warnings;
   options.onProgress?.(1);
 
@@ -263,24 +327,37 @@ export function runForecastBacktest(
     stepSec: B.stepSec,
     readings: readingsTotal,
     highShare: readingsTotal ? highTotal / readingsTotal : 0,
+    gradualShare: scored.length ? scored.filter((f) => f.onset === "gradual").length / scored.length : 0,
     warningsPerTableHour: tableHours ? warningsTotal / tableHours : 0,
     horizons,
-    verdict: verdictFor(horizons.find((x) => x.horizon === 15) ?? horizons[0]),
+    verdict: verdictFor(horizons),
     elapsedMs: Date.now() - started,
   };
 }
 
-/** Honest one-line summary, from the 15-minute lift. */
-function verdictFor(s: HorizonScore): string {
+/**
+ * Honest summary. The label (Weak / Modest / Useful) comes from the 15-minute
+ * lift, the same rule as before the simulator had gradual faults, so the bar
+ * was not moved after seeing the results. The sentence also gives the
+ * 5-minute lift and always says how gradual and sudden faults differ,
+ * because only the gradual ones can be seen coming.
+ */
+function verdictFor(horizons: HorizonScore[]): string {
+  const s = horizons.find((x) => x.horizon === 15) ?? horizons[0];
+  const short = horizons.find((x) => x.horizon === 5);
   if (s.warnings === 0) return "No high-risk warnings were raised, so the forecast cannot be judged on this run.";
-  if (s.lift < 1.2) {
-    const compare = s.lift < 0.95 ? "less often than" : "about as often as";
-    return `Weak: high-risk warnings are followed by a fault ${pct(s.highHitRate)} of the time, ${compare} any random moment (${pct(s.chanceRate)}). The forecast has no real predictive skill on this data.`;
-  }
-  if (s.lift < 2) {
-    return `Modest: high-risk warnings are followed by a fault ${pct(s.highHitRate)} of the time vs ${pct(s.chanceRate)} at random (${s.lift.toFixed(1)}x). Useful as a watch list, not as an alarm.`;
-  }
-  return `Useful: high-risk warnings are followed by a fault ${pct(s.highHitRate)} of the time vs ${pct(s.chanceRate)} at random (${s.lift.toFixed(1)}x).`;
+  const vs =
+    `high-risk warnings were followed by a fault within 15 min ${pct(s.highHitRate)} of the time, vs ${pct(s.chanceRate)} ` +
+    `for any moment (${s.lift.toFixed(1)}x` +
+    (short ? `; within 5 min ${short.lift.toFixed(1)}x)` : ")");
+  const split =
+    ` It warned ${pct(share(s.gradual))} of gradual faults` +
+    (s.gradual.avgWarningSec !== null ? ` (${(s.gradual.avgWarningSec / 60).toFixed(1)} min ahead on average)` : "") +
+    ` and ${pct(share(s.sudden))} of sudden ones, by chance only: a sudden fault gives no warning sign, so it cannot be predicted.`;
+  if (s.lift < 1.2) return `Weak: ${vs}. No real predictive skill on this data.${split}`;
+  if (s.lift < 2) return `Modest: ${vs}. A watch list, not an alarm.${split}`;
+  return `Useful: ${vs}.${split}`;
 }
 
+const share = (o: OnsetScore) => (o.faults ? o.faultsWarned / o.faults : 0);
 const pct = (v: number) => `${Math.round(v * 100)}%`;
